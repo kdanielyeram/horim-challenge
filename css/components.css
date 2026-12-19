@@ -267,3 +267,41 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 .hscroll, .proof-strip, .chips.scroll { scroll-padding-inline: 18px; }
 .offline-screen { position: absolute; inset: 0; z-index: 50; display: flex; flex-direction: column; justify-content: center; gap: 14px; padding: 32px 28px; background: var(--bg); text-align: center; }
 .offline-screen img { width: 140px; margin: 0 auto 8px; opacity: .85; }
+
+/* ── 사진 맞추기 */
+.cropper { position: absolute; inset: 0; z-index: 80; background: #0c0c0e; color: #fff; display: flex; flex-direction: column; touch-action: none; user-select: none; -webkit-user-select: none; }
+.cropper-top { display: flex; align-items: center; gap: 10px; padding: calc(var(--safe-t) + 10px) 12px 10px; }
+.cropper-top b { flex: 1; text-align: center; font-size: 16px; }
+.cropper-top .faint { color: rgba(255,255,255,.5); font-weight: 600; margin-left: 4px; }
+.cropper-top .icon-btn { color: #fff; background: rgba(255,255,255,.1); }
+.cropper-stage { flex: 1; position: relative; overflow: hidden; cursor: grab; }
+.cropper-stage:active { cursor: grabbing; }
+.cropper-stage img { position: absolute; left: 50%; top: 50%; max-width: none; transform-origin: center; will-change: transform; pointer-events: none; }
+.cropper-frame { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); border-radius: 4px; pointer-events: none;
+  box-shadow: 0 0 0 9999px rgba(12,12,14,.72), inset 0 0 0 1.5px rgba(255,255,255,.9); }
+/* 3분할 안내선: 움직일 때만 살짝 보임 */
+.cropper-frame i { position: absolute; background: rgba(255,255,255,.35); opacity: 0; transition: opacity .2s; }
+.cropper-frame i:nth-child(1) { left: 33.33%; top: 0; bottom: 0; width: 1px; }
+.cropper-frame i:nth-child(2) { left: 66.66%; top: 0; bottom: 0; width: 1px; }
+.cropper-frame i:nth-child(3) { top: 33.33%; left: 0; right: 0; height: 1px; }
+.cropper-frame i:nth-child(4) { top: 66.66%; left: 0; right: 0; height: 1px; }
+.cropper-stage:active .cropper-frame i { opacity: 1; }
+.cropper.anim .cropper-frame, .cropper.anim .cropper-stage img { transition: width .34s var(--ease-out), height .34s var(--ease-out), transform .34s var(--ease-out); }
+.cropper-bottom { padding: 12px 16px calc(var(--safe-b) + 16px); display: flex; flex-direction: column; gap: 12px; align-items: center; }
+.cropper-bottom p { color: rgba(255,255,255,.5); }
+.cropper-ratios { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
+.cropper-ratios button { display: flex; flex-direction: column; align-items: center; gap: 6px; min-width: 56px; padding: 9px 8px 8px; border-radius: 14px; color: rgba(255,255,255,.7); font-size: 12px; font-weight: 700; transition: background .2s, color .2s, transform .15s; }
+.cropper-ratios button:active { transform: scale(.94); }
+.cropper-ratios button.on { background: rgba(255,255,255,.14); color: #fff; }
+.cropper-ratios .shape { display: block; border: 1.6px solid currentColor; border-radius: 3px; }
+.cropper-zoom { display: flex; align-items: center; gap: 10px; width: min(100%, 320px); color: rgba(255,255,255,.6); }
+.cropper-zoom input { flex: 1; accent-color: #fff; }
+
+/* 사진 한 장 글은 고른 비율 그대로 보여 준다 */
+.post-photos.n1 button { aspect-ratio: auto; }
+.post-photos.n1 img { height: auto; max-height: 78vh; display: block; }
+.thumb { cursor: pointer; }
+.thumb .crop-hint { position: absolute; left: 4px; bottom: 4px; font-size: 10px; font-weight: 800; color: #fff; background: rgba(0,0,0,.55); padding: 2px 6px; border-radius: 8px; pointer-events: none; }
+.new-pill { position: sticky; top: 8px; z-index: 5; margin: 0 auto 8px; display: block; padding: 8px 14px; border-radius: var(--r-pill); background: var(--accent); color: var(--accent-ink); font-weight: 800; font-size: 13px; box-shadow: var(--shadow-2); }
+.update-bar { position: fixed; top: calc(var(--safe-t) + 10px); left: 50%; transform: translateX(-50%); z-index: 90; margin: 0; animation: pill-in .4s var(--ease-out); }
+@keyframes pill-in { from { opacity: 0; transform: translate(-50%, -12px); } }

@@ -88,9 +88,10 @@ export function registerSettings() {
           <button class="btn primary block" data-act="save">저장</button></form>`;
       let grade = me.grade, cls = me.cls;
       el.querySelector('[data-act=back]').onclick = () => router.back();
-      el.querySelector('form').addEventListener('input', () => router.markDirty(true));
-      on(el, '[data-grade]', 'click', (e, b) => { grade = b.dataset.grade; el.querySelectorAll('[data-grade]').forEach(c => c.classList.toggle('on', c === b)); router.markDirty(true); });
-      on(el, '[data-cls]', 'click', (e, b) => { cls = b.dataset.cls; el.querySelectorAll('[data-cls]').forEach(c => c.classList.toggle('on', c === b)); router.markDirty(true); });
+      const dirty = () => router.markDirty(true, { saved: false });
+      el.querySelector('form').addEventListener('input', dirty);
+      on(el, '[data-grade]', 'click', (e, b) => { grade = b.dataset.grade; el.querySelectorAll('[data-grade]').forEach(c => c.classList.toggle('on', c === b)); dirty(); });
+      on(el, '[data-cls]', 'click', (e, b) => { cls = b.dataset.cls; el.querySelectorAll('[data-cls]').forEach(c => c.classList.toggle('on', c === b)); dirty(); });
       el.querySelector('[data-act=save]').onclick = async () => {
         try {
           await api.auth.updateProfile({ nickname: el.querySelector('[name=nickname]').value, grade, cls, rank: el.querySelector('[name=rank]').value });
@@ -114,7 +115,7 @@ export function registerSettings() {
         <p class="err-text"></p><button class="btn primary block" data-act="save">바꾸기</button>`;
       const v = n => el.querySelector(`[name=${n}]`).value;
       el.querySelector('[data-act=back]').onclick = () => router.back();
-      el.addEventListener('input', () => router.markDirty(true));
+      el.addEventListener('input', () => router.markDirty(true, { saved: false }));   // PIN 은 임시 저장하지 않는다
       el.querySelector('[data-act=save]').onclick = async () => {
         const err = el.querySelector('.err-text');
         if (v('new1') !== v('new2')) return (err.textContent = '새 PIN이 서로 달라요');
@@ -136,7 +137,7 @@ export function registerSettings() {
           <div class="section-title" style="margin-top:4px"><h2>가입 승인 대기 ${pending.length ? `<span class="tag red">${pending.length}</span>` : ''}</h2></div>
           <div class="card flat" style="padding:4px 14px">${pending.length ? pending.map(m => `<div class="list-item">${avatar(m.nickname, 36)}<div class="grow"><b>${esc(m.nickname)}</b>
             <p class="tiny muted">${esc(m.grade)} · ${esc(m.cls)}${m.rank ? ` · ${esc(m.rank)}` : ''} · ${relTime(m.createdAt)} 신청</p></div>
-            <button class="btn ghost small" data-no="${m.id}">거절</button><button class="btn primary small" data-ok="${m.id}" data-grade="${esc(m.grade)}">승인</button></div>`).join('') : '<p class="small muted" style="padding:12px 0">대기 중인 신청이 없어요.</p>'}</div>
+            <button class="btn ghost small" data-no="${m.id}">거절</button><button class="btn primary small" data-ok="${m.id}">승인</button></div>`).join('') : '<p class="small muted" style="padding:12px 0">대기 중인 신청이 없어요.</p>'}</div>
           <div class="section-title"><h2>오늘 현황</h2><span class="small muted">${done} / ${status.length}명 기록</span></div>
           <div class="status-grid">${status.map(s => `<div class="status-cell ${s.done ? 'ok' : ''}">${esc(s.member.nickname)}<br><span class="tiny">${s.done ? '했어요 ✓' : s.active ? '아직' : '챌린지 없음'}</span></div>`).join('')}</div>
           <div class="section-title"><h2>챌린지 · 공지</h2></div>
@@ -162,31 +163,37 @@ export function registerSettings() {
         d.querySelector('button').onclick = () => { val = d.querySelector('.input').value.trim(); s.close(); };
         setTimeout(() => d.querySelector('.input').focus(), 300);
       });
-      on(el, '[data-ok]', 'click', async (e, b) => { if (b.dataset.grade === '사범' && !(await confirm({ title: '학년을 \'사범\'으로 골랐어요', body: '승인해도 일반 회원으로 들어와요. 사범 권한은 회원 목록의 \'사범 지정\'으로 따로 줄 수 있어요.', ok: '승인' }))) return; await api.admin.approve(b.dataset.ok, true); toast('승인했어요'); changed(); paint(); });
-      on(el, '[data-no]', 'click', async (e, b) => { if (await confirm({ title: '가입 신청을 거절할까요?', body: '신청 정보가 지워져요.', ok: '거절', danger: true })) { await api.admin.approve(b.dataset.no, false); paint(); } });
-      on(el, '[data-pin]', 'click', async (e, b) => {
+      // 사범 동작은 모두 실패하면 이유를 알려 준다(조용히 멈추지 않게).
+      const safe = fn => async (e, b) => { try { await fn(e, b); } catch (er) { toast(er.message); } };
+      const name = b => esc(b.dataset.name);
+      on(el, '[data-ok]', 'click', safe(async (e, b) => { await api.admin.approve(b.dataset.ok, true); toast('승인했어요'); changed(); await paint(); }));
+      on(el, '[data-no]', 'click', safe(async (e, b) => { if (await confirm({ title: '가입 신청을 거절할까요?', body: '신청 정보가 지워져요.', ok: '거절', danger: true })) { await api.admin.approve(b.dataset.no, false); await paint(); } }));
+      on(el, '[data-pin]', 'click', safe(async (e, b) => {
+        if (!(await confirm({ title: `${name(b)}님 PIN 초기화`, body: '새 PIN 4자리를 만들어요. 이 회원의 다른 폰은 모두 로그아웃돼요.', ok: '초기화' }))) return;
         const pin = String(Math.floor(1000 + Math.random() * 9000));
-        if (!(await confirm({ title: `${b.dataset.name}님 PIN 초기화`, body: `새 PIN은 ${pin} 이에요. 본인에게 알려주고, 설정에서 바꾸도록 안내해 주세요.`, ok: '초기화' }))) return;
         await api.admin.resetPin(b.dataset.pin, pin);
-        toast(`새 PIN ${pin}`);
-      });
-      on(el, '[data-role]', 'click', async (e, b) => {
+        // 서버에 저장된 다음에만 보여 준다
+        const d = document.createElement('div');
+        d.innerHTML = `<p class="muted small">${name(b)}님에게 알려 주고, 설정에서 바꾸도록 안내해 주세요.</p><p style="font-size:40px;font-weight:900;letter-spacing:.2em;text-align:center;margin:18px 0">${pin}</p>`;
+        sheet({ title: '새 PIN', content: d });
+      }));
+      on(el, '[data-role]', 'click', safe(async (e, b) => {
         const make = !b.dataset.coach;
-        if (!(await confirm({ title: make ? `${b.dataset.name}님을 사범으로 지정할까요?` : `${b.dataset.name}님의 사범 권한을 뺄까요?`,
+        if (!(await confirm({ title: make ? `${name(b)}님을 사범으로 지정할까요?` : `${name(b)}님의 사범 권한을 뺄까요?`,
           body: make ? '회원 승인·내보내기·공지·가입 코드 변경을 모두 할 수 있게 돼요.' : '일반 회원으로 바뀌어요.', ok: make ? '지정' : '해제', danger: make }))) return;
-        try { await api.admin.setRole(b.dataset.role, make); toast(make ? '사범으로 지정했어요' : '사범 권한을 뺐어요'); paint(); } catch (er) { toast(er.message); }
-      });
-      on(el, '[data-out]', 'click', async (e, b) => {
-        if (!(await confirm({ title: `${b.dataset.name}님을 내보낼까요?`, body: '이 회원의 기록·글·사진이 모두 지워져요.', ok: '내보내기', danger: true }))) return;
-        try { await api.admin.removeMember(b.dataset.out); changed(); paint(); } catch (er) { toast(er.message); }
-      });
-      on(el, '[data-rmn]', 'click', async (e, b) => { await api.notices.remove(b.dataset.rmn); changed(); paint(); });
-      on(el, '[data-hide]', 'click', async (e, b) => { await api.admin.hidePost(b.dataset.hide); toast('숨겼어요'); changed(); paint(); });
+        await api.admin.setRole(b.dataset.role, make); toast(make ? '사범으로 지정했어요' : '사범 권한을 뺐어요'); await paint();
+      }));
+      on(el, '[data-out]', 'click', safe(async (e, b) => {
+        if (!(await confirm({ title: `${name(b)}님을 내보낼까요?`, body: '이 회원의 기록·글·사진이 모두 지워져요.', ok: '내보내기', danger: true }))) return;
+        await api.admin.removeMember(b.dataset.out); changed(); await paint();
+      }));
+      on(el, '[data-rmn]', 'click', safe(async (e, b) => { await api.notices.remove(b.dataset.rmn); changed(); await paint(); }));
+      on(el, '[data-hide]', 'click', safe(async (e, b) => { await api.admin.hidePost(b.dataset.hide); toast('숨겼어요'); changed(); await paint(); }));
       on(el, '[data-view]', 'click', (e, b) => router.go('post', { id: b.dataset.view }));
       on(el, '[data-act]', 'click', async (e, b) => {
         const a = b.dataset.act;
         if (a === 'class') router.go('challenge-new', { classMode: true });
-        if (a === 'notice') { const t = await ask('공지 올리기', '홈 맨 위에 보여요', { area: true }); if (t) { await api.notices.create(t); toast('공지를 올렸어요'); changed(); paint(); } }
+        if (a === 'notice') { const t = await ask('공지 올리기', '홈 맨 위에 보여요', { area: true }); if (t) { try { await api.notices.create(t); toast('공지를 올렸어요'); changed(); paint(); } catch (er) { toast(er.message); } } }
         if (a === 'code') { const c = await ask('새 가입 코드', '4~12자', { max: 12 }); if (c) { try { await api.admin.setJoinCode(c); toast('가입 코드를 바꿨어요'); paint(); } catch (er) { toast(er.message); } } }
       });
       paint();

@@ -94,3 +94,20 @@ test('range excludes outside dates', () => {
   const lb = leaderboard(members, [daily], parts, entries, { from: '2026-12-11', to: '2026-12-12' });
   assert.ok(lb.every(r => r.points === 0));
 });
+
+test('fix: streak continues from a run that ended just before the loaded window', () => {
+  const st = streakOf(['2026-12-10', '2026-12-11'], '2026-12-11', { date: '2026-12-09', n: 5 });
+  assert.equal(st.current, 7);
+  assert.equal(st.byDate.get('2026-12-11'), 7);
+  assert.equal(streakOf(['2026-12-11'], '2026-12-11', { date: '2026-12-09', n: 5 }).current, 1);
+});
+
+test('fix: leaderboard counts the 7-day bonus using the seed', () => {
+  const ch = { id: 'c1', mode: 'daily', unit: 'done', days: 30 };
+  const ms = [{ id: 'm1', status: 'approved', cls: '일반' }];
+  const es = [e('2026-12-10', 1), e('2026-12-11', 1)];
+  const range = { from: '2026-12-11', to: '2026-12-11' };
+  assert.equal(leaderboard(ms, [ch], [part()], es, range)[0].points, 10);
+  const seeds = { date: '2026-12-09', byMember: { m1: 5 } };
+  assert.equal(leaderboard(ms, [ch], [part()], es, { ...range, seeds })[0].points, 10 + 2 + 10);
+});

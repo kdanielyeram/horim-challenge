@@ -52,14 +52,15 @@ test('server error message is passed through as-is', async () => {
   await assert.rejects(api.entries.add({ partId: 'p', date: '2026-12-20', amount: 1 }), /이미 완료/);
 });
 
-test('entries.range maps rows to camelCase and keeps only active participations', async () => {
+const C1 = { id: 'c1', created_by: 'm1', title: '', category: 'tkd', exercise: '옆차기', side: 'both', unit: 'reps', mode: 'daily', per_set: '30', sets: '3', weight: null, target: null, days: 14, end_date: null, created_at: 't' };
+test('entries.range maps rows to camelCase and keeps only active participations still running in the window', async () => {
   const c = fakeClient({
     members: [{ id: 'm1', nickname: '관장님', grade: '사범', cls: '성인', rank: '', role: 'coach', status: 'approved', created_at: 't' }],
     participations: [
-      { id: 'p1', challenge_id: 'c1', member_id: 'm1', status: 'active', start_date: '2026-12-10', invited_by: null },
-      { id: 'p2', challenge_id: 'c1', member_id: 'm1', status: 'invited', start_date: null, invited_by: 'm2' }],
+      { id: 'p1', challenge_id: 'c1', member_id: 'm1', status: 'active', start_date: '2026-12-10', invited_by: null, challenges: C1 },
+      { id: 'p3', challenge_id: 'c1', member_id: 'm1', status: 'active', start_date: '2026-05-01', invited_by: null, challenges: C1 },
+      { id: 'p2', challenge_id: 'c1', member_id: 'm1', status: 'invited', start_date: null, invited_by: 'm2', challenges: C1 }],
     entries: [{ id: 'e1', participation_id: 'p1', member_id: 'm1', date: '2026-12-19', amount: '90', memo: '', late: true, created_at: 't' }],
-    challenges: [{ id: 'c1', created_by: 'm1', title: '', category: 'tkd', exercise: '옆차기', side: 'both', unit: 'reps', mode: 'daily', per_set: '30', sets: '3', weight: null, target: null, days: 14, end_date: null, created_at: 't' }],
   }, { me: () => ME });
   const api = await createSupa({ client: c });
   const r = await api.entries.range({ from: '2026-12-01', to: '2026-12-31' });
@@ -109,4 +110,18 @@ test('review: withdraw clears the whole photo folder (hidden posts, orphans) and
   order.length = 0; failRemove = true;
   await assert.rejects(api.auth.withdraw(), /사진/);
   assert.deepEqual(order, []);
+});
+
+test('fix: register error in the result becomes a thrown error', async () => {
+  const api = await createSupa({ client: fakeClient({}, { register: () => ({ error: '가입 코드가 맞지 않아요' }) }) });
+  await assert.rejects(api.auth.register({ joinCode: '1', nickname: '새싹', pin: '1234', grade: '고1', cls: '일반' }), /가입 코드/);
+});
+
+test('fix: range loads entries from 100 days back and asks the server for streak seeds', async () => {
+  const c = fakeClient({ members: [], participations: [], entries: [], challenges: [] }, { me: () => ME, streak_seeds: ({ lo }) => ({ m1: 4, lo }) });
+  const api = await createSupa({ client: c });
+  const r = await api.entries.range({ from: '2026-12-01', to: '2026-12-31' });
+  assert.deepEqual(r.seeds, { date: '2026-08-22', byMember: { m1: 4, lo: '2026-08-23' } });
+  const q = c.calls.find(x => x.table === 'entries');
+  assert.deepEqual(q.filters.find(f => f[0] === 'gte'), ['gte', 'date', '2026-08-23']);
 });

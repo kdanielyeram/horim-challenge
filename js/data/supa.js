@@ -93,7 +93,9 @@ export async function createSupa({ url, key, client } = {}) {
     auth: {
       checkJoinCode: code => call('check_join_code', { code: String(code) }),
       async register({ joinCode, nickname, pin, grade, cls, rank }) {
-        meCache = mem(await call('register', { join_code: String(joinCode), nickname, pin: String(pin), grade, cls, rank: rank || '' }));
+        const r = await call('register', { join_code: String(joinCode), nickname, pin: String(pin), grade, cls, rank: rank || '' });
+        if (r?.error) fail(r.error);
+        meCache = mem(r);
         return meCache;
       },
       async login({ nickname, pin }) {
@@ -127,25 +129,24 @@ export async function createSupa({ url, key, client } = {}) {
       async create(ch, { inviteIds = [], startOption = 'today', joinSelf = true } = {}) {
         return chal(await call('create_challenge', { ch, invite_ids: [...new Set(inviteIds)], start_option: startOption, join_self: joinSelf }));
       },
+      // 긴 id 목록을 주소에 싣지 않도록(챌린지가 수백 개가 돼도 안 깨지게) 묶어서 한 번에 받는다.
       async myParticipations() {
         const mid = await myId();
-        const mine = (await rows(sb.from('participations').select('*').eq('member_id', mid))).map(part);
-        if (!mine.length) return [];
-        const chIds = [...new Set(mine.map(p => p.challengeId))];
-        const [chs, ents, all, members] = await Promise.all([
-          rows(sb.from('challenges').select('*').in('id', chIds)),
-          allRows(() => sb.from('entries').select('*').in('participation_id', mine.map(p => p.id)).order('date')),
-          rows(sb.from('participations').select('*').in('challenge_id', chIds).neq('status', 'declined')),
+        const [mineRows, ents, members] = await Promise.all([
+          allRows(() => sb.from('participations').select('*, challenges(*, participations(member_id, status))').eq('member_id', mid).order('created_at')),
+          allRows(() => sb.from('entries').select('*').eq('member_id', mid).order('date')),
           memberMap(),
         ]);
-        const chById = new Map(chs.map(r => [r.id, chal(r)]));
-        return mine.map(p => ({
-          part: p,
-          ch: chById.get(p.challengeId),
-          inviter: members.get(p.invitedBy) || null,
-          entries: ents.filter(e => e.participation_id === p.id).map(entry),
-          others: all.filter(o => o.challenge_id === p.challengeId && o.member_id !== mid).map(o => members.get(o.member_id)).filter(Boolean),
-        })).filter(x => x.ch);
+        return mineRows.filter(r => r.challenges).map(r => {
+          const p = part(r);
+          return {
+            part: p,
+            ch: chal(r.challenges),
+            inviter: members.get(p.invitedBy) || null,
+            entries: ents.filter(e => e.participation_id === p.id).map(entry),
+            others: (r.challenges.participations || []).filter(o => o.member_id !== mid && o.status !== 'declined').map(o => members.get(o.member_id)).filter(Boolean),
+          };
+        });
       },
       respond: (partId, accept, startOption = 'today') => call('respond_invite', { part_id: partId, accept, start_option: startOption }),
       leave: partId => call('leave_challenge', { part_id: partId }),
@@ -156,20 +157,31 @@ export async function createSupa({ url, key, client } = {}) {
         return entry(await call('add_entry', { part_id: partId, d: date, amount: Number(amount), memo }));
       },
       remove: entryId => call('remove_entry', { entry_id: entryId }),
+      // 챌린지는 최대 100일이라 from 100일 전부터면 점수가 정확하다. 그 전의 연속 기록은 서버가 센 seeds 로 이어 센다.
       async range({ from, to }) {
-        const lo = new Date(Date.parse(`${from}T00:00:00Z`) - 60 * 86400e3).toISOString().slice(0, 10);
-        const [members, parts, ents] = await Promise.all([
+        const day = n => new Date(Date.parse(`${from}T00:00:00Z`) + n * 86400e3).toISOString().slice(0, 10);
+        const lo = day(-100);
+        const [members, parts, ents, seeds] = await Promise.all([
           memberMap(),
-          allRows(() => sb.from('participations').select('*').eq('status', 'active')),
+          allRows(() => sb.from('participations').select('*, challenges(*)').eq('status', 'active').gte('start_date', day(-200)).order('created_at')),
           allRows(() => sb.from('entries').select('*').gte('date', lo).lte('date', to).order('date')),
+          call('streak_seeds', { lo }),
         ]);
         const approved = [...members.values()].filter(m => m.status === 'approved');
         const ids = new Set(approved.map(m => m.id));
-        const ps = parts.map(part).filter(p => ids.has(p.memberId));
+        const chById = new Map();
+        const ps = [];
+        for (const r of parts) {
+          if (!r.challenges || !ids.has(r.member_id)) continue;
+          const c = chal(r.challenges);
+          const p = part(r);
+          const last = new Date(Date.parse(`${p.startDate}T00:00:00Z`) + (c.days - 1) * 86400e3).toISOString().slice(0, 10);
+          if (last < lo) continue;
+          chById.set(c.id, c);
+          ps.push(p);
+        }
         const partIds = new Set(ps.map(p => p.id));
-        const chIds = [...new Set(ps.map(p => p.challengeId))];
-        const chs = chIds.length ? await rows(sb.from('challenges').select('*').in('id', chIds)) : [];
-        return { members: approved, parts: ps, entries: ents.filter(e => partIds.has(e.participation_id)).map(entry), challenges: chs.map(chal) };
+        return { members: approved, parts: ps, entries: ents.filter(e => partIds.has(e.participation_id)).map(entry), challenges: [...chById.values()], seeds: { date: day(-101), byMember: seeds || {} } };
       },
     },
 

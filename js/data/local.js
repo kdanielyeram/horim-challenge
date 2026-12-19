@@ -1,7 +1,8 @@
 // localStorage 데모 백엔드. Supabase 백엔드(supa.js)와 같은 인터페이스.
 import { todayKST, startDateFor, canRecordOn, isLate, addDays } from '../core/dates.js';
 import { GRADES, CLASSES } from '../core/catalog.js';
-import { isDayComplete } from '../core/scoring.js';
+import { isDayComplete, activeDatesByMember, streakOf } from '../core/scoring.js';
+import { dailyAmount, MAX_ENTRY } from '../core/catalog.js';
 
 const DB_KEY = 'horim:db';
 const SESSION_KEY = 'horim:session';
@@ -12,6 +13,7 @@ const fresh = () => ({
   settings: { joinCode: '0000' },
   members: [], challenges: [], parts: [], entries: [],
   posts: [], photos: {}, cheers: [], comments: [], reports: [], notices: [], notifs: [],
+  loginFails: {},   // 닉네임(소문자) → { failed, lockedUntil }. 없는 닉네임도 똑같이 센다.
 });
 
 export function createLocal({ storage = globalThis.localStorage, now = () => new Date() } = {}) {
@@ -86,6 +88,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         const db = load();
         if (String(joinCode).trim() !== db.settings.joinCode) fail('가입 코드가 맞지 않아요');
         if (!GRADES.includes(grade)) fail('현재는 중학교 3학년부터 참여할 수 있어요');
+        if (grade === '사범' && db.members.length) fail('사범님도 먼저 성인으로 가입해 주세요. 다른 사범님이 "사범 지정"을 해 드려요');
         if (!CLASSES.includes(cls)) fail('반을 골라 주세요');
         checkPin(pin);
         const n = checkNick(db, nickname);
@@ -103,17 +106,18 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
       },
       async login({ nickname, pin }) {
         const db = load();
-        const m = db.members.find(x => x.nickname.toLowerCase() === String(nickname || '').trim().toLowerCase());
-        if (!m) fail('닉네임 또는 PIN이 맞지 않아요');
+        const k = String(nickname || '').trim().toLowerCase();
+        const m = db.members.find(x => x.nickname.toLowerCase() === k);
         const t = now().getTime();
-        if (m.lockedUntil > t) fail('PIN을 5번 틀려서 10분 동안 잠겼어요. 잠시 뒤에 다시 해 주세요');
-        if (m.pinHash !== await hash(pin)) {
-          m.failed += 1;
-          if (m.failed >= LOCK_FAILS) { m.lockedUntil = t + LOCK_MS; m.failed = 0; save(db); fail('PIN을 5번 틀려서 10분 동안 잠겼어요. 잠시 뒤에 다시 해 주세요'); }
+        const f = (db.loginFails[k] ||= { failed: 0, lockedUntil: 0 });
+        if (f.lockedUntil > t) fail('PIN을 여러 번 틀려서 잠겼어요. 10분쯤 뒤에 다시 해 주세요');
+        if (!m || m.pinHash !== await hash(pin)) {
+          f.failed += 1;
+          if (f.failed >= LOCK_FAILS) { f.lockedUntil = t + LOCK_MS; f.failed = 0; save(db); fail('PIN을 여러 번 틀려서 잠겼어요. 10분쯤 뒤에 다시 해 주세요'); }
           save(db);
-          fail(`닉네임 또는 PIN이 맞지 않아요 (${m.failed}/${LOCK_FAILS})`);
+          fail('닉네임 또는 PIN이 맞지 않아요');
         }
-        m.failed = 0; m.lockedUntil = 0;
+        delete db.loginFails[k];
         save(db);
         storage.setItem(SESSION_KEY, m.id);
         return pub(m);
@@ -124,7 +128,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         const db = load();
         const me = needMe(db);
         if (nickname != null) me.nickname = checkNick(db, nickname, me.id);
-        if (grade != null) { if (!GRADES.includes(grade)) fail('학년을 골라 주세요'); if (grade === '사범' && me.role !== 'coach') fail('사범 학년은 사범님만 고를 수 있어요'); me.grade = grade; }
+        if (grade != null) { if (!GRADES.includes(grade)) fail('학년을 골라 주세요'); if (grade === '사범' && me.role !== 'coach' && me.grade !== '사범') fail('사범 학년은 사범님만 고를 수 있어요'); me.grade = grade; }
         if (cls != null) { if (!CLASSES.includes(cls)) fail('반을 골라 주세요'); me.cls = cls; }
         if (rank != null) me.rank = String(rank).slice(0, 12);
         save(db);
@@ -141,6 +145,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
       async withdraw() {
         const db = load();
         const me = needMe(db);
+        if (me.role === 'coach' && !db.members.some(m => m.role === 'coach' && m.status === 'approved' && m.id !== me.id)) fail('마지막 사범님은 탈퇴할 수 없어요. 다른 분을 먼저 사범으로 지정해 주세요');
         removeMemberData(db, me.id);
         save(db);
         storage.removeItem(SESSION_KEY);
@@ -150,7 +155,8 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
     members: {
       async list({ status } = {}) {
         const db = load();
-        needMe(db);
+        const me = needMe(db);
+        if (me.status !== 'approved') return [pub(me)];   // 승인 전에는 다른 회원이 안 보임(서버와 같음)
         return db.members.filter(m => !status || m.status === status).map(pub);
       },
     },
@@ -159,8 +165,9 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
       async create(ch, { inviteIds = [], startOption = 'today', joinSelf = true } = {}) {
         const db = load();
         const me = needApproved(db);
-        const c = { ...ch, id: uid(), createdBy: me.id, createdAt: iso() };
-        if (c.mode === 'total' && !c.endDate) c.endDate = addDays(startDateFor(startOption, now()), (c.days || 7) - 1);
+        if (!/^\d{1,3}$/.test(String(ch.days)) || ch.days < 1 || ch.days > 100) fail('기간은 1~100일로 정해 주세요');
+        const c = { ...ch, days: Number(ch.days), id: uid(), createdBy: me.id, createdAt: iso() };
+        if (c.mode === 'total') c.endDate = addDays(startDateFor(startOption, now()), c.days - 1);
         db.challenges.push(c);
         if (joinSelf) db.parts.push({ id: uid(), challengeId: c.id, memberId: me.id, status: 'active', startDate: startDateFor(startOption, now()), invitedBy: null });
         for (const mid of new Set(inviteIds)) {
@@ -191,8 +198,6 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         if (!p || p.status !== 'invited') fail('이미 처리한 챌린지예요');
         p.status = accept ? 'active' : 'declined';
         p.startDate = accept ? startDateFor(startOption, now()) : null;
-        const ch = db.challenges.find(c => c.id === p.challengeId);
-        if (accept && ch.mode === 'total' && ch.endDate && ch.endDate < p.startDate) ch.endDate = addDays(p.startDate, (ch.days || 7) - 1);
         save(db);
         return p;
       },
@@ -216,9 +221,15 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         const ch = db.challenges.find(c => c.id === part.challengeId);
         if (!canRecordOn(date, now())) fail('최근 7일까지만 기록할 수 있어요');
         if (date < part.startDate) fail('아직 시작 전인 챌린지예요');
+        if (date > addDays(part.startDate, ch.days - 1)) fail('챌린지 기간이 끝난 날이에요');
         if (dayDone(db, part, ch, date)) fail('이미 완료한 날이에요');
-        const n = Number(amount);
-        if (!(n > 0)) fail('숫자를 적어 주세요');
+        let n = Number(amount);
+        if (ch.mode === 'daily') n = dailyAmount(ch);
+        else {
+          if (!(n > 0)) fail('숫자를 적어 주세요');
+          const cap = MAX_ENTRY[ch.unit] ?? 1;
+          if (n > cap) fail(`한 번에 기록할 수 있는 숫자를 넘었어요 (최대 ${cap})`);
+        }
         const e = { id: uid(), participationId: part.id, memberId: me.id, date, amount: n, memo: String(memo).slice(0, 80), late: isLate(date, now()), createdAt: iso() };
         db.entries.push(e);
         save(db);
@@ -236,14 +247,25 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
       async range({ from, to }) {
         const db = load();
         needMe(db);
-        const lo = addDays(from, -60);
+        // 챌린지는 최대 100일이라 from 100일 전부터면 점수가 정확하다. 그 전의 연속 기록은 seeds 로 이어 센다.
+        const lo = addDays(from, -100);
         const members = db.members.filter(m => m.status === 'approved').map(pub);
         const ids = new Set(members.map(m => m.id));
-        const parts = db.parts.filter(p => ids.has(p.memberId) && p.status !== 'invited' && p.status !== 'declined');
+        const allParts = db.parts.filter(p => ids.has(p.memberId) && p.status === 'active');
+        const chIds = new Set(allParts.map(p => p.challengeId));
+        const challenges = db.challenges.filter(c => chIds.has(c.id));
+        const byId = new Map(challenges.map(c => [c.id, c]));
+        const parts = allParts.filter(p => p.startDate && addDays(p.startDate, (byId.get(p.challengeId)?.days || 1) - 1) >= lo);
         const partIds = new Set(parts.map(p => p.id));
         const entries = db.entries.filter(e => partIds.has(e.participationId) && e.date >= lo && e.date <= to);
-        const chIds = new Set(parts.map(p => p.challengeId));
-        return { members, parts, entries, challenges: db.challenges.filter(c => chIds.has(c.id)) };
+        const seedDate = addDays(lo, -1);
+        const old = db.entries.filter(e => e.date < lo);
+        const byMember = {};
+        for (const [mid, dates] of activeDatesByMember(challenges, allParts, old)) {
+          const n = streakOf(dates, seedDate).byDate.get(seedDate) || 0;
+          if (n) byMember[mid] = n;
+        }
+        return { members, parts, entries, challenges: challenges.filter(c => parts.some(p => p.challengeId === c.id)), seeds: { date: seedDate, byMember } };
       },
     },
 
@@ -309,10 +331,11 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
       async cheer(postId, on) {
         const db = load();
         const me = needApproved(db);
-        const p = db.posts.find(x => x.id === postId);
+        const p = db.posts.find(x => x.id === postId && !x.hidden);
         if (!p) fail('글을 찾을 수 없어요');
         const has = db.cheers.some(c => c.postId === postId && c.memberId === me.id);
-        if (on && !has) { db.cheers.push({ postId, memberId: me.id, createdAt: iso() }); notify(db, p.memberId, 'cheer', postId, me.id); }
+        const told = db.notifs.some(n => n.kind === 'cheer' && n.refId === postId && n.fromId === me.id);
+        if (on && !has) { db.cheers.push({ postId, memberId: me.id, createdAt: iso() }); if (!told) notify(db, p.memberId, 'cheer', postId, me.id); }
         if (!on && has) db.cheers = db.cheers.filter(c => !(c.postId === postId && c.memberId === me.id));
         save(db);
       },
@@ -326,7 +349,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
       async comment(postId, text) {
         const db = load();
         const me = needApproved(db);
-        const p = db.posts.find(x => x.id === postId);
+        const p = db.posts.find(x => x.id === postId && !x.hidden);
         if (!p) fail('글을 찾을 수 없어요');
         const t = String(text).trim();
         if (!t) fail('댓글을 적어 주세요');
@@ -410,7 +433,8 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         needCoach(db);
         const m = db.members.find(x => x.id === memberId);
         if (!m) fail('회원을 찾을 수 없어요');
-        if (ok) m.status = 'approved'; else removeMemberData(db, memberId);
+        if (ok) m.status = 'approved';
+        else if (m.status === 'pending') removeMemberData(db, memberId);
         save(db);
       },
       async resetPin(memberId, newPin) {
@@ -420,6 +444,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         const m = db.members.find(x => x.id === memberId);
         if (!m) fail('회원을 찾을 수 없어요');
         m.pinHash = await hash(newPin); m.failed = 0; m.lockedUntil = 0;
+        delete db.loginFails[m.nickname.toLowerCase()];
         save(db);
       },
       async removeMember(memberId) {
@@ -437,6 +462,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         const m = db.members.find(x => x.id === memberId && x.status === 'approved');
         if (!m) fail('승인된 회원만 바꿀 수 있어요');
         m.role = makeCoach ? 'coach' : 'member';
+        if (!makeCoach && m.grade === '사범') m.grade = '성인';
         save(db);
       },
       async getJoinCode() { const db = load(); needCoach(db); return db.settings.joinCode; },
@@ -453,8 +479,10 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         needCoach(db);
         const t = todayKST(now());
         return db.members.filter(m => m.status === 'approved').map(m => {
-          const partIds = new Set(db.parts.filter(p => p.memberId === m.id && p.status === 'active').map(p => p.id));
-          return { member: pub(m), done: db.entries.some(e => partIds.has(e.participationId) && e.date === t), active: partIds.size };
+          const mine = db.parts.filter(p => p.memberId === m.id && p.status === 'active');
+          const partIds = new Set(mine.map(p => p.id));
+          const running = mine.filter(p => { const c = db.challenges.find(x => x.id === p.challengeId); return c && p.startDate <= t && addDays(p.startDate, c.days - 1) >= t; });
+          return { member: pub(m), done: db.entries.some(e => partIds.has(e.participationId) && e.date === t), active: running.length };
         });
       },
       async hidePost(postId) {

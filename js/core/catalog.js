@@ -48,6 +48,9 @@ export const CATALOG = [
   },
 ];
 
+// 누적형 한 번 기록의 최대값 (supabase/schema.sql add_entry 와 같음)
+export const MAX_ENTRY = { reps: 10000, sec: 86400, km: 300, kg: 100000, done: 1 };
+
 export const SIDES = { L: '왼발', R: '오른발', both: '양발' };
 
 export function dailyAmount(ch) {
@@ -56,6 +59,9 @@ export function dailyAmount(ch) {
   return Number(ch.target) || 0;
 }
 
+// 기간: 1~100일 정수 (서버 create_challenge 와 같음)
+const okDays = d => (Number.isInteger(Number(d)) && Number(d) >= 1 && Number(d) <= 100 && String(d).trim() !== ''
+  ? { ok: true } : { ok: false, field: 'days', msg: d ? '기간은 1~100일로 정해 주세요' : '며칠 동안 할지 골라 주세요' });
 const pos = v => Number.isFinite(Number(v)) && Number(v) > 0;
 
 export function validateChallenge(c) {
@@ -66,7 +72,7 @@ export function validateChallenge(c) {
     if (c.unit === 'done') return { ok: false, field: 'unit', msg: '누적형은 숫자로 세는 종목이어야 해요' };
     if (!pos(c.target)) return { ok: false, field: 'target', msg: '목표 숫자를 적어 주세요' };
     if (!c.endDate) return { ok: false, field: 'endDate', msg: '언제까지 할지 골라 주세요' };
-    return { ok: true };
+    return okDays(c.days);
   }
   if (c.unit === 'reps' || c.unit === 'kg') {
     if (!pos(c.perSet)) return { ok: false, field: 'perSet', msg: '한 세트 횟수를 적어 주세요' };
@@ -75,8 +81,7 @@ export function validateChallenge(c) {
   } else if (c.unit !== 'done' && !pos(c.target)) {
     return { ok: false, field: 'target', msg: '목표를 적어 주세요' };
   }
-  if (!pos(c.days)) return { ok: false, field: 'days', msg: '며칠 동안 할지 골라 주세요' };
-  return { ok: true };
+  return okDays(c.days);
 }
 
 export function fmtSec(s) {

@@ -4,6 +4,7 @@ import { setOverlayHooks, confirm, toast, reduced } from './motion.js';
 
 const TABS = ['home', 'challenge', 'community', 'record', 'settings'];
 const defs = new Map();
+let dirtySaved = true;
 let nav = createNav();
 const overlayClosers = new Map();   // id → close(fromBack)
 let root, tabbar;
@@ -52,7 +53,9 @@ export const router = {
   },
   // 머리글의 ← 버튼: 하드웨어 뒤로 가기와 같은 규칙.
   back() { handleBack(); },
-  markDirty(v) { nav.setDirty(v); },
+  // saved: 나가도 임시 저장이 되는 화면인지(아니면 "사라져요"라고 정직하게 안내)
+  markDirty(v, { saved = true } = {}) { nav.setDirty(v); dirtySaved = saved; },
+  isDirty: () => !!nav.top()?.dirty,
   refresh() { layers.forEach(l => l.inst?.refresh?.()); },
   current: () => nav.state(),
   onChange(f) { listeners.add(f); return () => listeners.delete(f); },
@@ -88,7 +91,9 @@ async function handleBack({ fromHistory = false } = {}) {
     }
     case 'confirm-leave': {
       keep();
-      const ok = await confirm({ title: '작성 중인 내용이 있어요', body: '나가도 임시 저장돼서 다시 들어오면 이어서 쓸 수 있어요.', ok: '나가기', cancel: '계속 쓰기' });
+      const ok = await confirm(dirtySaved
+        ? { title: '작성 중인 내용이 있어요', body: '나가도 임시 저장돼서 다시 들어오면 이어서 쓸 수 있어요.', ok: '나가기', cancel: '계속 쓰기' }
+        : { title: '바꾼 내용이 저장되지 않았어요', body: '지금 나가면 고친 내용은 사라져요.', ok: '나가기', danger: true, cancel: '계속 고치기' });
       if (ok) { nav.forceBack(); queue(() => popLayer()); }
       break;
     }

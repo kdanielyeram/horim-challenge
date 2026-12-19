@@ -11,9 +11,10 @@ import { state } from '../state.js';
 export const bus = new EventTarget();
 export const changed = () => bus.dispatchEvent(new Event('changed'));
 
+// 기간은 사람마다 "시작한 날부터 days일" (늦게 수락해도 내 기간은 온전히, 남의 기한은 그대로).
 export function lastDay(part, ch) {
   if (!part.startDate) return null;
-  return ch.mode === 'daily' ? addDays(part.startDate, ch.days - 1) : (ch.endDate || addDays(part.startDate, ch.days - 1));
+  return addDays(part.startDate, ch.days - 1);
 }
 
 export function isActiveOn(part, ch, date) {
@@ -123,7 +124,7 @@ export function openInvite(x, onDone) {
       <div><b>${esc(x.inviter?.nickname || '알 수 없음')}</b><span class="muted">님이 챌린지를 걸었어요</span></div></div>
     <div class="card flat preview-card" style="margin-bottom:16px"><p class="small muted">${catIcon(x.ch)} ${esc(categoryOf(x.ch.category)?.label || '')}</p>
       <h3 style="font-size:18px;margin-top:4px">${esc(describe(x.ch))}</h3>
-      ${x.ch.mode === 'total' && x.ch.endDate ? `<p class="small muted" style="margin-top:4px">기한: ${labelOf(x.ch.endDate)}까지</p>` : ''}</div>
+      <p class="small muted" style="margin-top:4px">수락한 날부터 ${x.ch.days}일 동안</p></div>
     <div class="field"><span>언제부터 할까요?</span>
       <div class="seg" data-seg="start"><span class="seg-pill"></span><button class="on" data-v="today">오늘부터</button><button data-v="tomorrow">내일부터</button></div>
       <p class="tiny faint start-hint">지금 바로 시작해요.</p></div>

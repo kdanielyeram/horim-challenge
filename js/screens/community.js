@@ -5,6 +5,7 @@ import { sheet, toast, confirm, pop, stagger, overlay } from '../ui/motion.js';
 import { esc, on, avatar, header, emptyState, el as h } from '../ui/dom.js';
 import { draft } from '../ui/draft.js';
 import { prepare, MAX_PHOTOS } from '../ui/image.js';
+import { cropImage } from '../ui/cropper.js';
 import { relTime } from '../core/dates.js';
 import { state, isCoach } from '../state.js';
 import { bus, changed } from './shared.js';
@@ -18,16 +19,16 @@ function postHTML(p, { full = false } = {}) {
       <p class="tiny muted">${relTime(p.createdAt)}</p></div><button class="icon-btn" data-menu aria-label="더보기" style="font-size:18px">⋯</button></div>
     ${p.challengeTag ? `<div class="ch-tag">🔥 ${esc(p.challengeTag.title)}${p.challengeTag.day ? ` · ${esc(p.challengeTag.day)}일째` : ''}</div>` : ''}
     ${p.text ? `<p class="post-text">${esc(full ? p.text : p.text.length > 240 ? p.text.slice(0, 240) + '…' : p.text)}</p>` : ''}
-    ${n ? `<div class="post-photos n${n}">${p.photos.map((u, i) => `<button data-photo="${i}"><img src="${u}" alt="인증 사진 ${i + 1}" loading="lazy"></button>`).join('')}</div>` : ''}
+    ${n ? `<div class="post-photos n${n}">${p.photos.map((u, i) => `<button data-photo="${i}"><img src="${u}" data-pid="${p.id}" data-i="${i}" alt="인증 사진 ${i + 1}" loading="lazy"></button>`).join('')}</div>` : ''}
     <div class="post-actions"><button data-cheer class="${p.cheered ? 'on' : ''}" aria-label="응원"><span class="em">👊</span><span class="cnt">${p.cheers || ''}</span> 파이팅</button>
       <button data-comments aria-label="댓글"><span class="em">💬</span>${p.comments || ''}</button></div></article>`;
 }
 
 // 사진 전체 화면으로 넘겨 보기
-export function openViewer(urls, index = 0) {
+export function openViewer(urls, index = 0, pid = '') {
   const root = document.getElementById('sheet-root');
   const v = h(`<div class="viewer" role="dialog" aria-label="사진 보기"><button class="icon-btn" aria-label="닫기">✕</button>
-    <div class="viewer-track">${urls.map(u => `<img src="${u}" alt="">`).join('')}</div></div>`);
+    <div class="viewer-track">${urls.map((u, i) => `<img src="${u}" data-pid="${pid}" data-i="${i}" alt="">`).join('')}</div></div>`);
   root.append(v);
   const track = v.querySelector('.viewer-track');
   requestAnimationFrame(() => { track.scrollLeft = track.clientWidth * index; });
@@ -43,23 +44,28 @@ export function openViewer(urls, index = 0) {
   overlay.open(id, () => close(true));
   v.querySelector('.icon-btn').onclick = () => close();
 }
+const cheering = new Set();   // 글마다 한 번에 하나씩만 보낸다(빠른 연타로 순서가 꼬이지 않게)
 function bindPostList(root, getPosts, refresh) {
   on(root, '[data-cheer]', 'click', async (e, b) => {
     const art = b.closest('[data-post]');
     const p = getPosts().find(x => x.id === art.dataset.post);
-    if (!p) return;
+    if (!p || cheering.has(p.id)) return;
+    cheering.add(p.id);
+    const paintCheer = () => { b.classList.toggle('on', p.cheered); b.querySelector('.cnt').textContent = p.cheers || ''; };
     p.cheered = !p.cheered;
     p.cheers += p.cheered ? 1 : -1;
-    b.classList.toggle('on', p.cheered);
-    b.querySelector('.cnt').textContent = p.cheers || '';
+    paintCheer();
     pop(b.querySelector('.em'));
-    try { await api.posts.cheer(p.id, p.cheered); } catch (er) { toast(er.message); }
+    try { await api.posts.cheer(p.id, p.cheered); } catch (er) {
+      p.cheered = !p.cheered; p.cheers += p.cheered ? 1 : -1; paintCheer();   // 실패하면 되돌림
+      toast(er.message);
+    } finally { cheering.delete(p.id); }
   });
   on(root, '[data-comments]', 'click', (e, b) => router.go('post', { id: b.closest('[data-post]').dataset.post, focus: true }));
   on(root, '.post-text', 'click', (e, b) => router.go('post', { id: b.closest('[data-post]').dataset.post }));
   on(root, '[data-photo]', 'click', (e, b) => {
     const p = getPosts().find(x => x.id === b.closest('[data-post]').dataset.post);
-    openViewer(p.photos, Number(b.dataset.photo));
+    openViewer(p.photos, Number(b.dataset.photo), p.id);
   });
   on(root, '[data-menu]', 'click', (e, b) => {
     const p = getPosts().find(x => x.id === b.closest('[data-post]').dataset.post);
@@ -85,7 +91,26 @@ function postMenu(p, refresh) {
   });
 }
 
+// 사진 주소(서버 서명)는 1시간 뒤 만료된다. 오래 켜 둔 화면에서 사진이 깨지면 새 주소를 받아 다시 보여 준다.
+let photoFix = false;
+function fixExpiredPhotos() {
+  if (photoFix) return;
+  photoFix = true;
+  document.addEventListener('error', async e => {
+    const img = e.target;
+    if (!(img instanceof HTMLImageElement) || !img.dataset.pid || img.dataset.retried) return;
+    img.dataset.retried = '1';
+    try {
+      const p = await api.posts.get(img.dataset.pid);
+      const u = p.photos[Number(img.dataset.i || 0)];
+      if (u && u !== img.src) img.src = u;
+    } catch { /* 지워진 글 */ }
+  }, true);
+  document.addEventListener('load', e => { if (e.target instanceof HTMLImageElement) delete e.target.dataset.retried; }, true);
+}
+
 export function registerCommunity() {
+  fixExpiredPhotos();
   router.register('community', {
     render(el) {
       let filter = 'all';
@@ -98,11 +123,12 @@ export function registerCommunity() {
         <div class="proof-strip"></div>
         <div class="section-title"><h2>수련생 피드</h2></div>
         <div class="chips scroll"><button class="chip on" data-f="all">전체</button><button class="chip" data-f="cls">내 반</button><button class="chip" data-f="coach">사범님 글</button></div>
+        <button class="new-pill hidden" data-act="fresh">새 소식이 있어요 ↑</button>
         <div class="feed"></div><div class="feed-more small muted" style="text-align:center;padding:16px"></div>
         <button class="fab" data-act="write" aria-label="글쓰기">✎</button>`;
       const $ = s => el.querySelector(s);
       const paintProofs = () => {
-        $('.proof-strip').innerHTML = proofs.length ? proofs.map(p => `<button class="proof press" data-proof="${p.id}"><img src="${p.photos[0]}" alt="" loading="lazy">
+        $('.proof-strip').innerHTML = proofs.length ? proofs.map(p => `<button class="proof press" data-proof="${p.id}"><img src="${p.photos[0]}" data-pid="${p.id}" data-i="0" alt="" loading="lazy">
           <span class="cap">${avatar(p.author.nickname, 20)}${esc(p.author.nickname)}</span></button>`).join('')
           : '<div class="card flat" style="width:100%"><p class="small muted">아직 사진 인증이 없어요. 첫 인증을 올려 보세요 📸</p></div>';
         stagger($('.proof-strip').children, { y: 0, step: 40 });
@@ -114,20 +140,31 @@ export function registerCommunity() {
         $('.feed-more').textContent = end ? (posts.length > 5 ? '여기까지예요' : '') : '';
       };
       const refresh = async () => {
-        end = false;
-        [posts, proofs] = await Promise.all([api.posts.feed({ filter }), api.posts.photoFeed({ limit: 12 })]);
+        $('.new-pill').classList.add('hidden');
+        try {
+          const [ps, pr] = await Promise.all([api.posts.feed({ filter }), api.posts.photoFeed({ limit: 12 })]);
+          posts = ps; proofs = pr;
+        } catch (er) { toast(er.message); return; }
         end = posts.length < 20;
         paintProofs(); paintFeed();
+      };
+      // 다른 사람이 글을 올려도, 아래로 읽는 중이면 자리를 지키고 "새 소식" 버튼만 띄운다.
+      const onChanged = () => {
+        if (el.scrollTop < 200 || !posts.length) refresh();
+        else $('.new-pill').classList.remove('hidden');
       };
       const more = async () => {
         if (loading || end || !posts.length) return;
         loading = true;
         $('.feed-more').textContent = '불러오는 중…';
-        const next = await api.posts.feed({ filter, before: posts.at(-1).createdAt });
-        end = next.length < 20;
-        posts.push(...next);
-        paintFeed(next);
-        loading = false;
+        try {
+          const next = await api.posts.feed({ filter, before: posts.at(-1).createdAt });
+          end = next.length < 20;
+          posts.push(...next);
+          paintFeed(next);
+        } catch {
+          $('.feed-more').textContent = '더 불러오지 못했어요. 아래로 다시 내려 보세요';
+        } finally { loading = false; }
       };
       el.addEventListener('scroll', () => { if (el.scrollTop + el.clientHeight > el.scrollHeight - 400) more(); }, { passive: true });
       on(el, '[data-f]', 'click', (e, b) => { filter = b.dataset.f; el.querySelectorAll('[data-f]').forEach(c => c.classList.toggle('on', c === b)); refresh(); });
@@ -136,12 +173,13 @@ export function registerCommunity() {
         if (a === 'write') router.go('compose', {});
         if (a === 'grid') router.go('photos');
         if (a === 'notifs') router.go('notifs');
+        if (a === 'fresh') { el.scrollTo({ top: 0, behavior: 'smooth' }); refresh(); }
       });
       on(el, '[data-proof]', 'click', (e, b) => router.go('post', { id: b.dataset.proof }));
       bindPostList(el, () => posts, refresh);
-      bus.addEventListener('changed', refresh);
+      bus.addEventListener('changed', onChanged);
       refresh();
-      return { refresh, cleanup: () => bus.removeEventListener('changed', refresh) };
+      return { refresh, cleanup: () => bus.removeEventListener('changed', onChanged) };
     },
   });
 
@@ -150,14 +188,14 @@ export function registerCommunity() {
     render(el, params) {
       const editId = params.editId || null;
       const key = editId ? `compose-edit-${editId}` : 'compose';
-      const files = [];   // {blob, url}
+      const files = [];   // { file(원본), crop(맞춘 상태), blob(올릴 사진), url(미리보기) }
       el.innerHTML = `${header({ title: editId ? '글 고치기' : '글쓰기', back: true, right: '<button class="btn primary small" data-act="post">올리기</button>' })}
         <form onsubmit="return false">
           ${params.tag ? `<div class="ch-tag" style="margin:0 0 10px">🔥 ${esc(params.tag.title)}${params.tag.day ? ` · ${esc(params.tag.day)}일째` : ''}</div>` : ''}
           <textarea class="input" name="text" maxlength="1000" placeholder="오늘 운동 어땠어요? 한 줄이어도 좋아요" style="min-height:140px"></textarea>
           ${editId ? '' : `<div class="thumbs"></div>
           <label class="add-photo press" aria-label="사진 추가">📷<input type="file" accept="image/*" multiple hidden></label>
-          <p class="tiny faint" style="margin-top:8px">사진은 ${MAX_PHOTOS}장까지. 올릴 때 위치 정보는 자동으로 지워지고, 우리 도장 회원만 볼 수 있어요.<br>사진이 있으면 위쪽 '사진 인증'에도 보여요.</p>`}
+          <p class="tiny faint" style="margin-top:8px">사진은 ${MAX_PHOTOS}장까지. 고를 때 비율과 위치를 맞출 수 있고, 올린 사진을 누르면 다시 맞출 수 있어요. 올릴 때 위치 정보는 자동으로 지워지고, 우리 도장 회원만 볼 수 있어요.<br>사진이 있으면 위쪽 '사진 인증'에도 보여요.</p>`}
         </form>`;
       const form = el.querySelector('form');
       const ta = form.elements.text;
@@ -165,15 +203,27 @@ export function registerCommunity() {
       const d = draft.bind(form, key, dirty => router.markDirty(dirty || files.length > 0));
       if (!d.restored && params.text) { ta.value = params.text; if (editId) router.markDirty(false); }
       if (d.restored) toast('쓰던 글을 불러왔어요');
+      let finished = false;                 // 올린 뒤에는 임시 저장을 다시 쓰지 않는다
+      let work = Promise.resolve();         // 사진 고르기·다시 맞추기가 끝나야 올린다
+      const track = fn => (work = work.then(fn).catch(() => {}));
+      const saveFiles = () => { if (!editId && !finished) return draft.putFiles(key, files.map(({ file, crop, blob }) => ({ file, crop, blob }))); };
       const paintThumbs = () => {
         const box = el.querySelector('.thumbs');
         if (!box) return;
-        box.innerHTML = files.map((f, i) => `<div class="thumb"><img src="${f.url}" alt=""><button type="button" data-rm="${i}" aria-label="빼기">✕</button></div>`).join('');
+        box.innerHTML = files.map((f, i) => `<div class="thumb press" data-edit="${i}" role="button" aria-label="사진 ${i + 1} 다시 맞추기"><img src="${f.url}" alt="">${f.file ? '<span class="crop-hint">맞추기</span>' : ''}<button type="button" data-rm="${i}" aria-label="빼기">✕</button></div>`).join('');
         el.querySelector('.add-photo').classList.toggle('hidden', files.length >= MAX_PHOTOS);
         router.markDirty(files.length > 0 || !!ta.value.trim());
       };
+      if (!editId) {
+        draft.getFiles(key).then(items => {
+          if (!items.length || files.length) return;
+          for (const it of items.slice(0, MAX_PHOTOS)) if (it.blob) files.push({ ...it, url: URL.createObjectURL(it.blob) });
+          paintThumbs();
+          if (!d.restored) toast('고르던 사진을 불러왔어요');
+        });
+      }
       const input = el.querySelector('input[type=file]');
-      input?.addEventListener('change', async () => {
+      input?.addEventListener('change', () => track(async () => {
         const picked = [...input.files].slice(0, MAX_PHOTOS - files.length);
         input.value = '';
         if (!picked.length) return;
@@ -182,22 +232,42 @@ export function registerCommunity() {
           if (!ok) return;
           localStorage.setItem(CONSENT_KEY, '1');
         }
-        for (const f of picked) {
-          try { const blob = await prepare(f); files.push({ blob, url: URL.createObjectURL(blob) }); } catch { toast('이 사진은 올릴 수 없어요'); }
+        for (const [i, f] of picked.entries()) {
+          const crop = await cropImage(f, { step: picked.length > 1 ? `${i + 1}/${picked.length}` : '' });
+          if (!crop) continue;
+          try { const blob = await prepare(f, crop.rect); files.push({ file: f, crop, blob, url: URL.createObjectURL(blob) }); } catch { toast('이 사진은 올릴 수 없어요'); }
         }
         paintThumbs();
+        await saveFiles();
         el.querySelectorAll('.thumb').forEach(t => t.animate([{ transform: 'scale(.8)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 260, easing: 'cubic-bezier(.22,1,.36,1)' }));
+      }));
+      on(el, '[data-rm]', 'click', (e, b) => { e.stopPropagation(); const [f] = files.splice(Number(b.dataset.rm), 1); URL.revokeObjectURL(f.url); paintThumbs(); saveFiles(); });
+      on(el, '[data-edit]', 'click', (e, b) => {
+        if (e.target.closest('[data-rm]')) return;
+        const f = files[Number(b.dataset.edit)];
+        if (!f?.file) return;
+        track(async () => {
+          const crop = await cropImage(f.file, { prev: f.crop });
+          if (!crop) return;
+          try {
+            const blob = await prepare(f.file, crop.rect);
+            URL.revokeObjectURL(f.url);
+            Object.assign(f, { crop, blob, url: URL.createObjectURL(blob) });
+            paintThumbs(); await saveFiles();
+          } catch { toast('이 사진은 올릴 수 없어요'); }
+        });
       });
-      on(el, '[data-rm]', 'click', (e, b) => { const [f] = files.splice(Number(b.dataset.rm), 1); URL.revokeObjectURL(f.url); paintThumbs(); });
       el.querySelector('[data-act=post]').onclick = async e => {
         const btn = e.currentTarget;
+        btn.disabled = true;
+        await work;   // 사진 처리가 끝난 뒤의 상태로 올린다
         const text = ta.value.trim();
-        if (!text && !files.length) return toast('글이나 사진을 넣어 주세요');
+        if (!text && !files.length) { btn.disabled = false; return toast('글이나 사진을 넣어 주세요'); }
         try {
-          btn.disabled = true;
           btn.textContent = '올리는 중…';
           if (editId) await api.posts.update(editId, { text });
           else await api.posts.create({ text, photos: files.map(f => f.blob), challengeTag: params.tag || null });
+          finished = true;
           draft.clear(key);
           router.markDirty(false);
           toast(editId ? '고쳤어요' : files.length ? '사진 인증 완료! 🐯' : '올렸어요');
@@ -214,6 +284,7 @@ export function registerCommunity() {
     tabbar: false,
     render(el, { id, focus }) {
       let post = null;
+      const ckey = `comment-${id}`;
       const paint = async () => {
         try { post = await api.posts.get(id); } catch {
           el.innerHTML = `${header({ title: '', back: true })}${emptyState('글을 찾을 수 없어요')}`;
@@ -227,18 +298,28 @@ export function registerCommunity() {
           <div class="comment-box"><input class="input" maxlength="300" placeholder="응원 한마디" data-c><button class="btn primary" data-send>보내기</button></div>`;
         el.querySelector('[data-act=back]').onclick = () => router.back();
         const inp = el.querySelector('[data-c]');
-        inp.addEventListener('input', () => router.markDirty(!!inp.value.trim()));
+        inp.value = draft.get(ckey)?.c || '';   // 쓰던 댓글은 임시 저장
+        router.markDirty(!!inp.value.trim());
+        inp.addEventListener('input', () => {
+          const t = inp.value;
+          if (t.trim()) draft.set(ckey, { c: t }); else draft.clear(ckey);
+          router.markDirty(!!t.trim());
+        });
         if (focus) setTimeout(() => inp.focus(), 350);
         focus = false;
       };
       on(el, '[data-send]', 'click', async () => {
         const inp = el.querySelector('[data-c]');
         if (!inp.value.trim()) return;
-        try { await api.posts.comment(id, inp.value); router.markDirty(false); await paint(); el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }); } catch (er) { toast(er.message); }
+        try { await api.posts.comment(id, inp.value); draft.clear(ckey); router.markDirty(false); await paint(); el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }); } catch (er) { toast(er.message); }
       });
-      on(el, '[data-rmc]', 'click', async (e, b) => { if (await confirm({ title: '댓글을 지울까요?', ok: '지우기', danger: true })) { await api.posts.removeComment(b.dataset.rmc); paint(); } });
+      on(el, '[data-rmc]', 'click', async (e, b) => {
+        if (!(await confirm({ title: '댓글을 지울까요?', ok: '지우기', danger: true }))) return;
+        try { await api.posts.removeComment(b.dataset.rmc); paint(); } catch (er) { toast(er.message); }
+      });
       bindPostList(el, () => (post ? [post] : []), () => router.back());
       paint();
+      return { refresh: paint };   // 글을 고치고 돌아오면 새 내용으로
     },
   });
 
@@ -249,7 +330,7 @@ export function registerCommunity() {
       el.querySelector('[data-act=back]').onclick = () => router.back();
       api.posts.photoFeed({ limit: 120 }).then(ps => {
         const g = el.querySelector('.photo-grid');
-        g.innerHTML = ps.length ? ps.map(p => `<button data-id="${p.id}"><img src="${p.photos[0]}" alt="${esc(p.author.nickname)}의 인증" loading="lazy"></button>`).join('') : emptyState('아직 사진 인증이 없어요');
+        g.innerHTML = ps.length ? ps.map(p => `<button data-id="${p.id}"><img src="${p.photos[0]}" data-pid="${p.id}" data-i="0" alt=""${esc(p.author.nickname)}의 인증" loading="lazy"></button>`).join('') : emptyState('아직 사진 인증이 없어요');
         stagger(g.children, { step: 15, max: 30 });
       });
       on(el, '[data-id]', 'click', (e, b) => router.go('post', { id: b.dataset.id }));

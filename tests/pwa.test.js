@@ -21,3 +21,12 @@ test('manifest icons exist and include a maskable one', () => {
   for (const i of m.icons) assert.ok(existsSync(new URL(i.src, root)), i.src);
   assert.ok(m.icons.some(i => i.purpose === 'maskable'));
 });
+
+test('fix: one consistent version per cache, and the page switches as soon as a new version is ready', () => {
+  const app = readFileSync(new URL('js/app.js', root), 'utf8');
+  assert.match(sw, /skipWaiting/);
+  assert.match(sw, /clients\.claim/);
+  assert.doesNotMatch(sw, /const net = fetch\(e\.request\)\.then\(r => \{ if \(r\.ok\) cache\.put/, 'no stale-while-revalidate mixing of versions');
+  assert.match(app, /controllerchange/);
+  assert.match(app, /reg\.update\(\)/);
+});

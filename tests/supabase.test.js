@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
 import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 
-const SCHEMA = readFileSync(new URL('../supabase/schema.sql', import.meta.url), 'utf8');
+const SCHEMA = readFileSync(process.env.SCHEMA_FILE || new URL('../supabase/schema.sql', import.meta.url), 'utf8');
 let db;
 const U = { coach: '00000000-0000-0000-0000-00000000000a', kid: '00000000-0000-0000-0000-00000000000b', kid2: '00000000-0000-0000-0000-00000000000c', stranger: '00000000-0000-0000-0000-00000000000d' };
 
@@ -33,13 +33,15 @@ before(async () => {
     grant usage on schema auth, public to anon, authenticated;
     grant execute on function auth.uid() to anon, authenticated;`);
   await db.exec(SCHEMA);
-  await db.exec(SCHEMA); // 두 번 실행해도 괜찮아야 한다
+  await db.exec(SCHEMA);
+  await db.exec(`update settings set join_code = '0000'`); // 두 번 실행해도 괜찮아야 한다
 });
 
-test('join code is checkable by anyone, wrong code rejected', async () => {
-  assert.equal(await rpc(null, 'check_join_code', { code: '0000' }), true);
-  assert.equal(await rpc(null, 'check_join_code', { code: '1111' }), false);
-  await rejects(rpc(U.stranger, 'register', { join_code: '9999', nickname: '아무개', pin: '1234', grade: '고1', cls: '일반' }), /가입 코드/);
+test('join code is checkable from a device session, wrong code rejected', async () => {
+  assert.equal(await rpc(U.stranger, 'check_join_code', { code: '0000' }), true);
+  assert.equal(await rpc(U.stranger, 'check_join_code', { code: '1111' }), false);
+  await rejects(rpc(null, 'check_join_code', { code: '0000' }), /permission denied/);
+  assert.match((await rpc(U.stranger, 'register', { join_code: '9999', nickname: '아무개', pin: '1234', grade: '고1', cls: '일반' })).error, /가입 코드/);
 });
 
 test('first member becomes approved coach, next is pending', async () => {
@@ -74,10 +76,10 @@ test('coach approves; member then reads everyone; member cannot use admin', asyn
 });
 
 test('PIN: 5 wrong tries lock for 10 minutes, even with the right PIN', async () => {
-  for (let i = 1; i <= 4; i++) assert.match((await rpc(U.kid2, 'login', { nickname: '민준', pin: '0000' })).error, new RegExp(`${i}/5`));
+  for (let i = 1; i <= 4; i++) assert.equal((await rpc(U.kid2, 'login', { nickname: '민준', pin: '0000' })).error, '닉네임 또는 PIN이 맞지 않아요');
   assert.match((await rpc(U.kid2, 'login', { nickname: '민준', pin: '0000' })).error, /잠겼어요/);
-  await rejects(rpc(U.kid2, 'login', { nickname: '민준', pin: '1111' }), /잠겼어요/);
-  await db.exec(`update members set locked_until = null where nickname = '민준'`);
+  assert.match((await rpc(U.kid2, 'login', { nickname: '민준', pin: '1111' })).error, /잠겼어요/);
+  await db.exec(`delete from auth_fails`);
   const ok = await rpc(U.kid2, 'login', { nickname: '민준', pin: '1111' });
   assert.equal(ok.nickname, '민준');
   assert.equal((await rpc(U.kid2, 'me')).nickname, '민준'); // 두 번째 기기에서도 로그인됨
@@ -140,7 +142,7 @@ test('withdraw deletes the member and returns photo paths; device forgets them',
 
 test('join code change; coach cannot remove self', async () => {
   await rpc(U.coach, 'admin_set_join_code', { code: 'horim26' });
-  assert.equal(await rpc(null, 'check_join_code', { code: 'horim26' }), true);
+  assert.equal(await rpc(U.stranger, 'check_join_code', { code: 'horim26' }), true);
   const [{ id }] = await as(U.coach, `select id from members where nickname = '관장님'`);
   await rejects(rpc(U.coach, 'admin_remove_member', { member_id: id }), /탈퇴/);
   const status = await rpc(U.coach, 'admin_today_status');
@@ -158,7 +160,7 @@ test('review: NULL pin never logs in or changes PIN; NULL join code rejected', a
   assert.ok(r.error, 'NULL pin must not log in');
   assert.equal(await rpc(U.stranger, 'me'), null);
   await rejects(rpc(U.coach, 'change_pin', { old_pin: null, new_pin: '9999' }), /맞지 않아요/);
-  await rejects(rpc(U.stranger, 'register', { join_code: null, nickname: '널코드', pin: '1234', grade: '고1', cls: '일반' }), /가입 코드/);
+  assert.match((await rpc(U.stranger, 'register', { join_code: null, nickname: '널코드', pin: '1234', grade: '고1', cls: '일반' })).error, /가입 코드/);
 });
 
 test('review: challenge tag is reduced to safe typed fields', async () => {
@@ -172,7 +174,7 @@ test('review: challenge tag is reduced to safe typed fields', async () => {
 });
 
 test('review: approving a 사범-grade sign-up does not grant coach rights', async () => {
-  await rpc(U.kid, 'register', { join_code: '0000', nickname: '가짜사범', pin: '1234', grade: '사범', cls: '성인' });
+  await rpc(U.kid, 'register', { join_code: '0000', nickname: '가짜사범', pin: '1234', grade: '성인', cls: '성인' });
   const [{ id }] = await as(U.coach, `select id from members where nickname = '가짜사범'`);
   await rpc(U.coach, 'admin_approve', { member_id: id, ok: true });
   const [m] = await as(U.coach, `select role from members where id = $1`, [id]);
@@ -180,4 +182,170 @@ test('review: approving a 사범-grade sign-up does not grant coach rights', asy
   await rpc(U.coach, 'admin_set_role', { member_id: id, make_coach: true });
   assert.equal((await as(U.coach, `select role from members where id = $1`, [id]))[0].role, 'coach');
   await rejects(rpc(U.kid, 'admin_remove_member', { member_id: (await as(U.coach, `select id from members where nickname = '관장님'`))[0].id }), /사범님은 내보낼 수 없어요/);
+});
+
+// ───────────────────────── 2차 수정: 나중에 손볼 것들
+const V = n => `00000000-0000-0000-0000-0000000001${String(n).padStart(2, '0')}`;
+const today = async () => (await as(U.coach, 'select kst_today()::text as d'))[0].d;
+const dayOff = async n => (await as(U.coach, `select (kst_today() + ${n})::text as d`))[0].d;
+async function approvedMember(uid, nickname) {
+  const m = await rpc(uid, 'register', { join_code: '0000', nickname, pin: '2468', grade: '고2', cls: '일반' });
+  await rpc(U.coach, 'admin_approve', { member_id: m.id, ok: true });
+  return m.id;
+}
+
+test('fix: unknown nickname and wrong PIN get the same answer, and both lock after 5', async () => {
+  await db.exec('delete from auth_fails');
+  const a = await rpc(V(1), 'login', { nickname: '없는사람', pin: '1234' });
+  const b = await rpc(V(1), 'login', { nickname: '관장님', pin: '0000' });
+  assert.equal(a.error, '닉네임 또는 PIN이 맞지 않아요');
+  assert.equal(b.error, a.error);
+  for (let i = 0; i < 3; i++) await rpc(V(1), 'login', { nickname: '없는사람', pin: '1234' });
+  assert.match((await rpc(V(1), 'login', { nickname: '없는사람', pin: '1234' })).error, /잠겼어요/);
+});
+
+test('fix: a lock on one device does not lock the real owner out', async () => {
+  await db.exec('delete from auth_fails');
+  for (let i = 0; i < 5; i++) await rpc(V(2), 'login', { nickname: '관장님', pin: '0000' });
+  assert.match((await rpc(V(2), 'login', { nickname: '관장님', pin: '1234' })).error, /잠겼어요/);
+  assert.equal((await rpc(V(3), 'login', { nickname: '관장님', pin: '1234' })).nickname, '관장님');
+});
+
+test('fix: one device guessing many nicknames is stopped', async () => {
+  await db.exec('delete from auth_fails');
+  for (let i = 0; i < 30; i++) await rpc(V(4), 'login', { nickname: `추측${i}`, pin: '1234' });
+  assert.match((await rpc(V(4), 'login', { nickname: '관장님', pin: '1234' })).error, /너무 많이/);
+});
+
+test('fix: join code guessing is throttled per device', async () => {
+  await db.exec('delete from auth_fails');
+  for (let i = 0; i < 10; i++) assert.equal(await rpc(V(5), 'check_join_code', { code: String(1000 + i) }), false);
+  await rejects(rpc(V(5), 'check_join_code', { code: '0000' }), /너무 많이/);
+  assert.match((await rpc(V(5), 'register', { join_code: '0000', nickname: '추측꾼', pin: '1234', grade: '고1', cls: '일반' })).error, /너무 많이/);
+  assert.equal(await rpc(V(6), 'check_join_code', { code: '0000' }), true);
+});
+
+test('fix: coach PIN reset clears that member\'s login lock', async () => {
+  await db.exec('delete from auth_fails');
+  const id = await approvedMember(V(7), '잠긴수련생');
+  for (let i = 0; i < 5; i++) await rpc(V(8), 'login', { nickname: '잠긴수련생', pin: '0000' });
+  await rpc(U.coach, 'admin_reset_pin', { member_id: id, new_pin: '5555' });
+  assert.equal((await rpc(V(8), 'login', { nickname: '잠긴수련생', pin: '5555' })).nickname, '잠긴수련생');
+});
+
+test('fix: turning a cheer off and on again notifies only once', async () => {
+  const id = await approvedMember(V(9), '응원받이');
+  const post = await rpc(V(9), 'create_post', { p_text: '오늘도 완료' });
+  await rpc(U.coach, 'cheer', { post_id: post.id, turn_on: true });
+  await rpc(U.coach, 'cheer', { post_id: post.id, turn_on: false });
+  await rpc(U.coach, 'cheer', { post_id: post.id, turn_on: true });
+  assert.equal((await as(V(9), `select count(*)::int as n from notifications where kind = 'cheer' and ref_id = $1`, [post.id]))[0].n, 1);
+  assert.ok(id);
+});
+
+test('fix: entries after the end are rejected, daily amount is fixed, cumulative is capped', async () => {
+  await approvedMember(V(10), '기록왕');
+  const d = await rpc(V(10), 'create_challenge', { ch: { exercise: '스쿼트', unit: 'reps', mode: 'daily', perSet: 20, sets: 2, days: 5 } });
+  const [dp] = await as(V(10), 'select id from participations where challenge_id = $1', [d.id]);
+  await db.query(`update participations set start_date = kst_today() - 6 where id = $1`, [dp.id]);
+  await rejects(rpc(V(10), 'add_entry', { part_id: dp.id, d: await today(), amount: 40 }), /기간이 끝난/);
+  const ok = await rpc(V(10), 'add_entry', { part_id: dp.id, d: await dayOff(-2), amount: 99999 });
+  assert.equal(Number(ok.amount), 40);
+  const t = await rpc(V(10), 'create_challenge', { ch: { exercise: '옆차기', unit: 'reps', mode: 'total', target: 300, days: 7 } });
+  const [tp] = await as(V(10), 'select id from participations where challenge_id = $1', [t.id]);
+  await rejects(rpc(V(10), 'add_entry', { part_id: tp.id, d: await today(), amount: 10001 }), /최대 10000/);
+  assert.equal(Number((await rpc(V(10), 'add_entry', { part_id: tp.id, d: await today(), amount: 10000 })).amount), 10000);
+});
+
+test('fix: accepting a cumulative invite late keeps everyone else\'s deadline', async () => {
+  const kid = await approvedMember(V(11), '늦은수락');
+  const ch = await rpc(U.coach, 'create_challenge', { ch: { exercise: '줄넘기', unit: 'reps', mode: 'total', target: 500, days: 7 }, invite_ids: `{${kid}}` });
+  const before = (await as(U.coach, 'select end_date::text as e from challenges where id = $1', [ch.id]))[0].e;
+  await db.query(`update participations set start_date = kst_today() - 5 where challenge_id = $1 and member_id <> $2`, [ch.id, kid]);
+  const [inv] = await as(V(11), 'select id from participations where challenge_id = $1 and member_id = $2', [ch.id, kid]);
+  await rpc(V(11), 'respond_invite', { part_id: inv.id, accept: true, start_option: 'tomorrow' });
+  assert.equal((await as(U.coach, 'select end_date::text as e from challenges where id = $1', [ch.id]))[0].e, before);
+  await db.query(`update participations set start_date = kst_today() - 9 where id = $1`, [inv.id]);
+  await rejects(rpc(V(11), 'add_entry', { part_id: inv.id, d: await today(), amount: 10 }), /기간이 끝난/);
+  await db.query(`update participations set start_date = kst_today() - 3 where id = $1`, [inv.id]);
+  assert.ok((await rpc(V(11), 'add_entry', { part_id: inv.id, d: await today(), amount: 10 })).id);
+});
+
+test('fix: streak_seeds gives each member\'s run of active days ending the day before lo', async () => {
+  const a = await approvedMember(V(12), '연속왕');
+  const b = await approvedMember(V(13), '끊긴사람');
+  const lo = await dayOff(-30);
+  const mk = async (uid, mid, unit, extra) => {
+    const c = await rpc(uid, 'create_challenge', { ch: { exercise: '체크', unit, mode: 'daily', days: 100, ...extra } });
+    const [p] = await as(uid, 'select id from participations where challenge_id = $1', [c.id]);
+    await db.query(`update participations set start_date = $2::date - 40 where id = $1`, [p.id, lo]);
+    return p.id;
+  };
+  const pa = await mk(V(12), a, 'done', {});
+  const pb = await mk(V(13), b, 'reps', { perSet: 10, sets: 1 });
+  const put = (pid, mid, off, amount) => db.query(`insert into entries (participation_id, member_id, date, amount) values ($1, $2, $3::date + $4::int, $5)`, [pid, mid, lo, off, amount]);
+  for (const off of [-8, -5, -4, -3, -2, -1, 0, 1]) await put(pa, a, off, 1);   // lo-5 .. lo-1 = 5일 연속
+  for (const off of [-3, -2]) await put(pb, b, off, 10);                       // lo-1 에 끊김
+  await put(pb, b, -1, 5);                                                      // 목표 미달인 날은 활동 아님
+  const seeds = await rpc(V(12), 'streak_seeds', { lo });
+  assert.equal(seeds[a], 5);
+  assert.equal(seeds[b], undefined);
+  await rejects(rpc(V(99), 'streak_seeds', { lo }), /로그인/);
+});
+
+// ───────────────────────── 3차: 새로 찾은 결함
+test('review2: the last coach cannot withdraw', async () => {
+  // 지금 사범은 관장님과 가짜사범 둘. 가짜사범의 권한을 빼서 관장님만 남긴다.
+  const [{ id: fake }] = await as(U.coach, `select id from members where nickname = '가짜사범'`);
+  assert.equal((await rpc(U.kid, 'update_profile', { p_grade: '사범' })).grade, '사범');
+  await rpc(U.coach, 'admin_set_role', { member_id: fake, make_coach: false });
+  await rejects(rpc(U.coach, 'withdraw'), /마지막 사범/);
+  assert.equal((await rpc(U.coach, 'me')).nickname, '관장님');
+});
+
+test('review2: demoting a coach also drops the 사범 grade so the profile can still be saved', async () => {
+  const [m] = await as(U.coach, `select grade from members where nickname = '가짜사범'`);
+  assert.equal(m.grade, '성인');
+  assert.equal((await rpc(U.kid, 'update_profile', { p_nickname: '이제학생' })).nickname, '이제학생');
+});
+
+test('review2: only the very first member may sign up as 사범', async () => {
+  await rejects(rpc(V(20), 'register', { join_code: '0000', nickname: '사범사칭', pin: '1234', grade: '사범', cls: '성인' }), /사범/);
+});
+
+test('review2: changing a PIN logs out other phones; a coach reset logs out all of them', async () => {
+  const id = await approvedMember(V(21), '폰두개');
+  await rpc(V(22), 'login', { nickname: '폰두개', pin: '2468' });
+  assert.equal((await rpc(V(22), 'me')).nickname, '폰두개');
+  await rpc(V(21), 'change_pin', { old_pin: '2468', new_pin: '1357' });
+  assert.equal(await rpc(V(22), 'me'), null);
+  assert.equal((await rpc(V(21), 'me')).nickname, '폰두개');
+  await rpc(U.coach, 'admin_reset_pin', { member_id: id, new_pin: '8642' });
+  assert.equal(await rpc(V(21), 'me'), null);
+});
+
+test('review2: create_challenge checks days and ignores a client-sent end date', async () => {
+  await rejects(rpc(U.coach, 'create_challenge', { ch: { exercise: '플랭크', unit: 'sec', mode: 'daily', target: 60, days: 365 } }), /1~100일/);
+  await rejects(rpc(U.coach, 'create_challenge', { ch: { exercise: '플랭크', unit: 'sec', mode: 'daily', target: 60, days: '7.5' } }), /1~100일/);
+  const c = await rpc(U.coach, 'create_challenge', { ch: { exercise: '옆차기', unit: 'reps', mode: 'total', target: 100, days: 7, endDate: '2099-12-31' } });
+  const [r] = await as(U.coach, 'select (end_date - kst_today())::int as n from challenges where id = $1', [c.id]);
+  assert.equal(r.n, 6);
+});
+
+test('review2: today status counts only challenges running today', async () => {
+  const id = await approvedMember(V(23), '끝난챌린지');
+  const c = await rpc(V(23), 'create_challenge', { ch: { exercise: '스쿼트', unit: 'done', mode: 'daily', days: 3 } });
+  await db.query(`update participations set start_date = kst_today() - 10 where challenge_id = $1`, [c.id]);
+  const row = (await rpc(U.coach, 'admin_today_status')).find(x => x.member.id === id);
+  assert.equal(row.active, 0);
+});
+
+test('review2: the starting join code is random, not a public 0000', async () => {
+  const fresh = new PGlite({ extensions: { pgcrypto } });
+  await fresh.exec(`create role anon nologin; create role authenticated nologin; create schema auth;
+    create function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;`);
+  await fresh.exec(SCHEMA);
+  const [{ join_code: code }] = (await fresh.query('select join_code from settings')).rows;
+  assert.notEqual(code, '0000');
+  assert.match(code, /^[A-Z0-9]{6}$/);
 });

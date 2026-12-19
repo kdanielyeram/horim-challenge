@@ -292,10 +292,12 @@ export function registerChallenge() {
         el.querySelector('[data-act=rec]')?.addEventListener('click', () => openRecord({ partId }));
         el.querySelector('[data-act=leave]').onclick = async () => {
           if (!(await confirm({ title: '챌린지를 그만둘까요?', body: '이 챌린지의 내 기록이 지워져요.', ok: '그만두기', danger: true }))) return;
-          await api.challenges.leave(partId);
-          changed();
-          toast('챌린지를 그만뒀어요');
-          router.back();
+          try {
+            await api.challenges.leave(partId);
+            changed();
+            toast('챌린지를 그만뒀어요');
+            router.back();
+          } catch (er) { toast(er.message); }
         };
         stagger(el.querySelectorAll('.card, .section-title'), { step: 40 });
       };

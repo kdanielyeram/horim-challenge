@@ -132,7 +132,7 @@ export function registerOnboarding() {
         <div class="onb"><h1>나를 소개해 주세요</h1>
         <label class="field" style="margin-top:18px"><span>닉네임 (2~10자)</span>
           <input class="input" name="nickname" maxlength="10" value="${esc(join.nickname)}" placeholder="친구들이 알아볼 이름"></label>
-        <div class="field"><span>학년</span>${chips('grade', GRADES, join.grade)}
+        <div class="field"><span>학년</span>${chips('grade', GRADES.filter(g => g !== '사범'), join.grade)}
           <p class="tiny faint">현재는 중학교 3학년부터 참여할 수 있어요.</p></div>
         <div class="field"><span>반</span>${chips('cls', CLASSES, join.cls)}</div>
         <label class="field"><span>급 · 단 (선택)</span>

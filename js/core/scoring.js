@@ -69,10 +69,11 @@ export function completionBonus(part, ch, entries) {
 }
 
 // dateKeys: 무언가 완료(또는 누적 기록)한 날짜들. today: 오늘 키.
-export function streakOf(dateKeys, today) {
+// seed: 불러온 기간 바로 전날까지 이어진 연속 일수 { date, n } (서버의 streak_seeds). 없으면 0부터.
+export function streakOf(dateKeys, today, seed = null) {
   const uniq = [...new Set(dateKeys)].sort();
   const byDate = new Map();
-  let prev = null, n = 0;
+  let prev = seed?.n > 0 ? seed.date : null, n = seed?.n > 0 ? seed.n : 0;
   for (const d of uniq) {
     n = prev && addDays(prev, 1) === d ? n + 1 : 1;
     byDate.set(d, n);
@@ -109,7 +110,7 @@ export function activeDatesByMember(challenges, parts, entries) {
   return out;
 }
 
-export function pointEvents(challenges, parts, entries) {
+export function pointEvents(challenges, parts, entries, seeds = null) {
   const chById = new Map(challenges.map(c => [c.id, c]));
   const byPart = groupBy(entries, e => e.participationId);
   const events = [];
@@ -122,14 +123,15 @@ export function pointEvents(challenges, parts, entries) {
     if (b) events.push({ memberId: p.memberId, ...b });
   }
   for (const [memberId, dates] of activeDatesByMember(challenges, parts, entries)) {
-    const { byDate } = streakOf(dates, dates.length ? dates.sort().at(-1) : '');
+    const n = seeds?.byMember?.[memberId] || 0;
+    const { byDate } = streakOf(dates, dates.length ? dates.sort().at(-1) : '', n ? { date: seeds.date, n } : null);
     for (const ev of streakPoints(byDate)) events.push({ memberId, ...ev });
   }
   return events;
 }
 
-export function leaderboard(members, challenges, parts, entries, { from, to, cls } = {}) {
-  const events = pointEvents(challenges, parts, entries);
+export function leaderboard(members, challenges, parts, entries, { from, to, cls, seeds } = {}) {
+  const events = pointEvents(challenges, parts, entries, seeds);
   const pool = members.filter(m => m.status === 'approved' && (!cls || m.cls === cls));
   const totals = new Map(pool.map(m => [m.id, 0]));
   for (const ev of events) {
@@ -145,6 +147,12 @@ export function leaderboard(members, challenges, parts, entries, { from, to, cls
   let rank = 0, last = null;
   rows.forEach((r, i) => { if (r.points !== last) { rank = i + 1; last = r.points; } r.rank = rank; });
   return rows;
+}
+
+// 한 회원의 seed 를 streakOf 에 넘길 모양으로
+export function seedFor(seeds, memberId) {
+  const n = seeds?.byMember?.[memberId] || 0;
+  return n ? { date: seeds.date, n } : null;
 }
 
 function groupBy(arr, f) {

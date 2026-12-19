@@ -5,7 +5,7 @@ import { sheet, stamp, toast, countUp, stagger } from '../ui/motion.js';
 import { esc, on, avatar, emptyState } from '../ui/dom.js';
 import { todayKST, addDays, monthRange, weekRange, monthGrid, labelOf, timeKST } from '../core/dates.js';
 import { describe, goalText, dailyAmount, fmtAmount, CLASSES } from '../core/catalog.js';
-import { leaderboard, streakOf, activeDatesByMember, completedDates } from '../core/scoring.js';
+import { leaderboard, streakOf, activeDatesByMember, completedDates, seedFor } from '../core/scoring.js';
 import { state } from '../state.js';
 import { bus, isActiveOn, doneOn, progressHTML, catIcon, openRecord, openInvite, segControl } from './shared.js';
 
@@ -59,7 +59,7 @@ export function registerHome() {
           if (!b) return;
           if (b.dataset.act === 'notice') {
             const d = document.createElement('div');
-            d.innerHTML = notices.map(n => `<div class="list-item" style="align-items:flex-start"><span>📢</span><div><p>${esc(n.text)}</p><p class="tiny faint">${labelOf(n.createdAt.slice(0, 10))}</p></div></div>`).join('');
+            d.innerHTML = notices.map(n => `<div class="list-item" style="align-items:flex-start"><span>📢</span><div><p>${esc(n.text)}</p><p class="tiny faint">${labelOf(todayKST(new Date(n.createdAt)))}</p></div></div>`).join('');
             sheet({ title: '공지', content: d });
           } else openInvite(invites[0], refresh);
         };
@@ -68,7 +68,7 @@ export function registerHome() {
       const paintStreak = () => {
         const t = todayKST();
         const myDates = activeDatesByMember(data.challenges, data.parts.filter(p => p.memberId === state.me.id), data.entries).get(state.me.id) || [];
-        const st = streakOf(myDates, t);
+        const st = streakOf(myDates, t, seedFor(data.seeds, state.me.id));
         const today = mine.filter(x => isActiveOn(x.part, x.ch, t));
         const left = today.filter(x => !doneOn(x, t)).length;
         const week = weekRange(t);
@@ -170,7 +170,7 @@ export function registerHome() {
       const paintRank = () => {
         const t = todayKST();
         const r = rankRange === 'day' ? { from: t, to: t } : rankRange === 'week' ? weekRange(t) : monthRange(t);
-        const rows = leaderboard(data.members, data.challenges, data.parts, data.entries, { ...r, cls: rankCls || undefined });
+        const rows = leaderboard(data.members, data.challenges, data.parts, data.entries, { ...r, cls: rankCls || undefined, seeds: data.seeds });
         const memById = new Map(data.members.map(m => [m.id, m]));
         const top = rows.slice(0, 3);
         const myRow = rows.find(x => x.memberId === state.me.id);
@@ -196,7 +196,9 @@ export function registerHome() {
         const t = todayKST();
         const lo = monthRange(month).from < monthRange(t).from ? monthRange(month).from : monthRange(t).from;
         const hi = monthRange(month).to > t ? monthRange(month).to : t;
-        [data, mine] = await Promise.all([api.entries.range({ from: lo, to: hi }), api.challenges.myParticipations()]);
+        try {
+          [data, mine] = await Promise.all([api.entries.range({ from: lo, to: hi }), api.challenges.myParticipations()]);
+        } catch (er) { toast(navigator.onLine === false ? '인터넷 연결을 확인해 주세요' : er.message); if (!data) return; }
         paintHeader(); paintBanners(); paintStreak(); paintToday(); paintCalendar(); paintRank();
       }
 

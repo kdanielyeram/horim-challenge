@@ -62,3 +62,11 @@ test('dailyAmount', () => {
   assert.equal(dailyAmount({ unit: 'sec', target: 120 }), 120);
   assert.equal(dailyAmount({ unit: 'done' }), 1);
 });
+
+test('review2: days must be a whole number from 1 to 100', () => {
+  const base = { mode: 'daily', exercise: '플랭크', unit: 'sec', target: 60 };
+  assert.equal(validateChallenge({ ...base, days: 365 }).field, 'days');
+  assert.equal(validateChallenge({ ...base, days: 7.5 }).field, 'days');
+  assert.equal(validateChallenge({ ...base, days: 100 }).ok, true);
+  assert.equal(validateChallenge({ mode: 'total', exercise: '옆차기', unit: 'reps', target: 300, endDate: 'x', days: 0 }).field, 'days');
+});

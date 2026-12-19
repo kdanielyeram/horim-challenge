@@ -7,7 +7,8 @@ create extension if not exists pgcrypto;
 -- ───────────────────────── 테이블
 create table if not exists settings (
   id int primary key default 1 check (id = 1),
-  join_code text not null default '0000'
+  -- 처음 가입 코드는 무작위 6자리(파일 맨 아래 결과에 보여요). 첫 가입자가 사범님이 되니 공개된 기본값을 쓰지 않는다.
+  join_code text not null default upper(substr(encode(gen_random_bytes(4), 'hex'), 1, 6))
 );
 insert into settings (id) values (1) on conflict do nothing;
 
@@ -122,6 +123,16 @@ create table if not exists notifications (
   created_at timestamptz not null default now()
 );
 
+-- 로그인·가입 코드 실패 기록(잠금·과다 시도 막기). 하루 지난 기록은 지운다.
+create table if not exists auth_fails (
+  id bigserial primary key,
+  auth_uid uuid,
+  kind text not null check (kind in ('login', 'join')),
+  key text not null default '',
+  at timestamptz not null default now()
+);
+create index if not exists auth_fails_idx on auth_fails (kind, key, at);
+
 -- ───────────────────────── 도우미
 create or replace function kst_today() returns date language sql stable as
 $$ select (now() at time zone 'Asia/Seoul')::date $$;
@@ -169,18 +180,59 @@ end $$;
 create or replace function _notify(target uuid, k text, ref uuid, src uuid) returns void language sql security definer set search_path = public as
 $$ insert into notifications (member_id, kind, ref_id, from_id) select target, k, ref, src where target is distinct from src $$;
 
+-- 실패를 남긴다
+create or replace function _fail(p_kind text, p_key text) returns void language sql security definer set search_path = public as $$
+  delete from auth_fails where at < now() - interval '1 day';
+  insert into auth_fails (auth_uid, kind, key) values (auth.uid(), p_kind, p_key);
+$$;
+
+-- 잠겼으면 안내 문구, 아니면 null.
+-- 로그인: 같은 기기·같은 닉네임 10분에 5번, 모든 기기 합쳐 같은 닉네임 1시간에 20번, 한 기기 1시간에 30번.
+-- 닉네임이 있든 없든 똑같이 센다(어떤 닉네임이 가입돼 있는지 알아낼 수 없게).
+create or replace function _throttled(p_kind text, p_key text) returns text language plpgsql stable security definer set search_path = public as $$
+begin
+  if p_kind = 'login' then
+    if (select count(*) from auth_fails f where f.kind = 'login' and f.key = p_key and f.auth_uid = auth.uid() and f.at > now() - interval '10 minutes') >= 5
+       or (select count(*) from auth_fails f where f.kind = 'login' and f.key = p_key and f.at > now() - interval '1 hour') >= 20 then
+      return 'PIN을 여러 번 틀려서 잠겼어요. 10분쯤 뒤에 다시 해 주세요';
+    end if;
+    if (select count(*) from auth_fails f where f.kind = 'login' and f.auth_uid = auth.uid() and f.at > now() - interval '1 hour') >= 30 then
+      return '로그인을 너무 많이 시도했어요. 1시간 뒤에 다시 해 주세요';
+    end if;
+  elsif p_kind = 'join' then
+    if (select count(*) from auth_fails f where f.kind = 'join' and f.auth_uid = auth.uid() and f.at > now() - interval '1 hour') >= 10 then
+      return '가입 코드를 너무 많이 틀렸어요. 1시간 뒤에 다시 해 주세요';
+    end if;
+  end if;
+  return null;
+end $$;
+
 -- ───────────────────────── 가입 · 로그인
-create or replace function check_join_code(code text) returns boolean language sql stable security definer set search_path = public as
-$$ select coalesce(trim(code) = (select join_code from settings where id = 1), false) $$;
+create or replace function check_join_code(code text) returns boolean language plpgsql security definer set search_path = public as $$
+declare msg text;
+begin
+  if auth.uid() is null then raise exception '세션이 없어요. 앱을 다시 열어 주세요'; end if;
+  msg := _throttled('join', '');
+  if msg is not null then raise exception '%', msg; end if;
+  if coalesce(trim(code) = (select join_code from settings where id = 1), false) then return true; end if;
+  perform _fail('join', '');
+  return false;
+end $$;
 
 create or replace function register(join_code text, nickname text, pin text, grade text, cls text, rank text default '')
 returns jsonb language plpgsql security definer set search_path = public as $$
 #variable_conflict use_variable
-declare m members; first boolean; n text := trim(nickname);
+declare m members; first boolean; n text := trim(nickname); msg text;
 begin
   if auth.uid() is null then raise exception '세션이 없어요. 앱을 다시 열어 주세요'; end if;
-  if trim(coalesce(join_code, '')) is distinct from (select s.join_code from settings s where s.id = 1) then raise exception '가입 코드가 맞지 않아요'; end if;
+  msg := _throttled('join', '');
+  if msg is not null then return jsonb_build_object('error', msg); end if;
+  if trim(coalesce(join_code, '')) is distinct from (select s.join_code from settings s where s.id = 1) then
+    perform _fail('join', '');   -- 실패 횟수를 남기려고 예외 대신 결과로 돌려준다
+    return jsonb_build_object('error', '가입 코드가 맞지 않아요');
+  end if;
   if grade not in ('중3', '고1', '고2', '고3', '성인', '사범') then raise exception '현재는 중학교 3학년부터 참여할 수 있어요'; end if;
+  if grade = '사범' and exists (select 1 from members) then raise exception '사범님도 먼저 성인으로 가입해 주세요. 다른 사범님이 "사범 지정"을 해 드려요'; end if;
   if cls not in ('입시반', '일반', '성인') then raise exception '반을 골라 주세요'; end if;
   perform _check_pin(pin);
   if char_length(n) not between 2 and 10 then raise exception '닉네임은 2~10자로 정해 주세요'; end if;
@@ -198,24 +250,24 @@ end $$;
 
 create or replace function login(nickname text, pin text) returns jsonb language plpgsql security definer set search_path = public as $$
 #variable_conflict use_variable
-declare m members;
+declare m members; k text := lower(trim(coalesce(nickname, ''))); msg text; ok boolean;
 begin
   if auth.uid() is null then raise exception '세션이 없어요. 앱을 다시 열어 주세요'; end if;
-  select * into m from members x where lower(x.nickname) = lower(trim(nickname));
-  if m.id is null then raise exception '닉네임 또는 PIN이 맞지 않아요'; end if;
-  if m.locked_until is not null and m.locked_until > now() then
-    raise exception 'PIN을 5번 틀려서 10분 동안 잠겼어요. 잠시 뒤에 다시 해 주세요';
+  msg := _throttled('login', k);
+  if msg is not null then return jsonb_build_object('error', msg); end if;
+  select * into m from members x where lower(x.nickname) = k;
+  if m.id is null then
+    perform crypt(coalesce(pin, ''), gen_salt('bf', 8));   -- 없는 닉네임도 같은 시간이 걸리게
+    ok := false;
+  else
+    ok := m.pin_hash is not distinct from crypt(coalesce(pin, ''), m.pin_hash);
   end if;
-  if m.pin_hash is distinct from crypt(coalesce(pin, ''), m.pin_hash) then
-    if m.failed + 1 >= 5 then
-      update members set failed = 0, locked_until = now() + interval '10 minutes' where id = m.id;
-      -- 실패 횟수를 남기려고 예외 대신 결과로 돌려준다
-      return jsonb_build_object('error', 'PIN을 5번 틀려서 10분 동안 잠겼어요. 잠시 뒤에 다시 해 주세요');
-    end if;
-    update members set failed = failed + 1 where id = m.id;
-    return jsonb_build_object('error', format('닉네임 또는 PIN이 맞지 않아요 (%s/5)', m.failed + 1));
+  if not ok then
+    -- 실패 횟수를 남기려고 예외 대신 결과로 돌려준다. 닉네임이 없을 때와 PIN이 틀릴 때 문구가 같다.
+    perform _fail('login', k);
+    return jsonb_build_object('error', coalesce(_throttled('login', k), '닉네임 또는 PIN이 맞지 않아요'));
   end if;
-  update members set failed = 0, locked_until = null where id = m.id;
+  delete from auth_fails f where f.kind = 'login' and f.key = k and f.auth_uid = auth.uid();
   insert into devices (auth_uid, member_id) values (auth.uid(), m.id)
   on conflict (auth_uid) do update set member_id = excluded.member_id, created_at = now();
   return member_json(m);
@@ -237,7 +289,7 @@ begin
     if exists (select 1 from members x where lower(x.nickname) = lower(n) and x.id <> m.id) then raise exception '이미 쓰고 있는 닉네임이에요'; end if;
   end if;
   if p_grade is not null and p_grade not in ('중3', '고1', '고2', '고3', '성인', '사범') then raise exception '학년을 골라 주세요'; end if;
-  if p_grade = '사범' and m.role <> 'coach' then raise exception '사범 학년은 사범님만 고를 수 있어요'; end if;
+  if p_grade = '사범' and m.role <> 'coach' and m.grade <> '사범' then raise exception '사범 학년은 사범님만 고를 수 있어요'; end if;
   if p_cls is not null and p_cls not in ('입시반', '일반', '성인') then raise exception '반을 골라 주세요'; end if;
   update members set nickname = coalesce(n, nickname), grade = coalesce(p_grade, grade), cls = coalesce(p_cls, cls),
     rank = coalesce(left(p_rank, 12), rank) where id = m.id returning * into m;
@@ -250,12 +302,16 @@ begin
   if m.pin_hash is distinct from crypt(coalesce(old_pin, ''), m.pin_hash) then raise exception '지금 PIN이 맞지 않아요'; end if;
   perform _check_pin(new_pin);
   update members set pin_hash = crypt(new_pin, gen_salt('bf', 8)) where id = m.id;
+  delete from devices where member_id = m.id and auth_uid is distinct from auth.uid();   -- 다른 폰은 로그아웃
 end $$;
 
 -- 탈퇴: 지울 사진 경로를 돌려주고(앱이 저장소에서 지움) 회원을 지우면 나머지는 연쇄 삭제.
 create or replace function withdraw() returns text[] language plpgsql security definer set search_path = public as $$
 declare m members := _me(); paths text[];
 begin
+  if m.role = 'coach' and not exists (select 1 from members x where x.role = 'coach' and x.status = 'approved' and x.id <> m.id) then
+    raise exception '마지막 사범님은 탈퇴할 수 없어요. 다른 분을 먼저 사범으로 지정해 주세요';
+  end if;
   select coalesce(array_agg(p), '{}') into paths from posts, unnest(photos) p where member_id = m.id;
   delete from members where id = m.id;
   return paths;
@@ -271,12 +327,15 @@ create or replace function create_challenge(ch jsonb, invite_ids uuid[] default 
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare m members := _approved(); c challenges; s date; pid uuid; mid uuid;
 begin
+  if coalesce(ch->>'days', '') !~ '^[0-9]{1,3}$' or (ch->>'days')::int not between 1 and 100 then
+    raise exception '기간은 1~100일로 정해 주세요';
+  end if;
   s := kst_today() + case when start_option = 'tomorrow' then 1 else 0 end;
   insert into challenges (created_by, title, category, exercise, side, unit, mode, per_set, sets, weight, target, days, end_date)
   values (m.id, coalesce(ch->>'title', ''), coalesce(ch->>'category', ''), ch->>'exercise', nullif(ch->>'side', ''),
           ch->>'unit', ch->>'mode', (ch->>'perSet')::numeric, (ch->>'sets')::numeric, (ch->>'weight')::numeric,
           (ch->>'target')::numeric, (ch->>'days')::int,
-          case when ch->>'mode' = 'total' then coalesce((ch->>'endDate')::date, s + (ch->>'days')::int - 1) end)
+          case when ch->>'mode' = 'total' then s + (ch->>'days')::int - 1 end)
   returning * into c;
   if c.mode = 'total' and (c.target is null or c.target <= 0) then raise exception '목표 숫자를 적어 주세요'; end if;
   if c.mode = 'daily' and _daily_amount(c) <= 0 then raise exception '목표를 적어 주세요'; end if;
@@ -304,15 +363,14 @@ end $$;
 
 create or replace function respond_invite(part_id uuid, accept boolean, start_option text default 'today') returns void
 language plpgsql security definer set search_path = public as $$
-declare m members := _approved(); p participations; c challenges; s date;
+declare m members := _approved(); p participations; s date;
 begin
   select * into p from participations where id = part_id and member_id = m.id;
   if p.id is null or p.status <> 'invited' then raise exception '이미 처리한 챌린지예요'; end if;
   s := kst_today() + case when start_option = 'tomorrow' then 1 else 0 end;
+  -- 기간은 사람마다 "시작한 날부터 days일". 늦게 수락해도 다른 사람의 기한은 그대로.
   update participations set status = case when accept then 'active' else 'declined' end,
     start_date = case when accept then s end where id = p.id;
-  select * into c from challenges where id = p.challenge_id;
-  if accept and c.mode = 'total' and c.end_date < s then update challenges set end_date = s + c.days - 1 where id = c.id; end if;
 end $$;
 
 create or replace function leave_challenge(part_id uuid) returns void language plpgsql security definer set search_path = public as $$
@@ -325,19 +383,25 @@ end $$;
 create or replace function add_entry(part_id uuid, d date, amount numeric, memo text default '') returns jsonb
 language plpgsql security definer set search_path = public as $$
 declare m members := _approved(); p participations; c challenges; e entries; today date := kst_today(); done numeric;
+  amt numeric := amount; cap numeric;
 begin
   select * into p from participations where id = part_id and member_id = m.id for update;
   if p.id is null or p.status <> 'active' then raise exception '진행 중인 챌린지가 아니에요'; end if;
-  if d > today or d < today - 6 then raise exception '최근 7일까지만 기록할 수 있어요'; end if;
+  if d is null or d > today or d < today - 6 then raise exception '최근 7일까지만 기록할 수 있어요'; end if;
   if d < p.start_date then raise exception '아직 시작 전인 챌린지예요'; end if;
   select * into c from challenges where id = p.challenge_id;
+  if d > p.start_date + c.days - 1 then raise exception '챌린지 기간이 끝난 날이에요'; end if;
   if c.mode = 'daily' then
     select coalesce(sum(x.amount), 0) into done from entries x where x.participation_id = p.id and x.date = d;
     if done >= _daily_amount(c) then raise exception '이미 완료한 날이에요'; end if;
+    amt := _daily_amount(c);   -- 매일형은 "했다"만 받으니 하루 목표만큼 기록
+  else
+    if amt is null or amt <= 0 then raise exception '숫자를 적어 주세요'; end if;
+    cap := case c.unit when 'reps' then 10000 when 'sec' then 86400 when 'km' then 300 when 'kg' then 100000 else 1 end;
+    if amt > cap then raise exception '한 번에 기록할 수 있는 숫자를 넘었어요 (최대 %)', cap; end if;
   end if;
-  if amount is null or amount <= 0 then raise exception '숫자를 적어 주세요'; end if;
   insert into entries (participation_id, member_id, date, amount, memo, late)
-  values (p.id, m.id, d, amount, left(coalesce(memo, ''), 80), d < today) returning * into e;
+  values (p.id, m.id, d, amt, left(coalesce(memo, ''), 80), d < today) returning * into e;
   return to_jsonb(e);
 end $$;
 
@@ -390,8 +454,12 @@ begin
   select member_id into author from posts where id = post_id and not hidden;
   if author is null then raise exception '글을 찾을 수 없어요'; end if;
   if turn_on then
-    insert into cheers (post_id, member_id) values (post_id, m.id) on conflict do nothing;
-    if found then perform _notify(author, 'cheer', post_id, m.id); end if;
+    insert into cheers (post_id, member_id) values (cheer.post_id, m.id) on conflict do nothing;
+    -- 껐다 켜도 알림은 한 번만
+    if found and not exists (select 1 from notifications n where n.member_id = author and n.kind = 'cheer'
+                             and n.ref_id = cheer.post_id and n.from_id = m.id) then
+      perform _notify(author, 'cheer', cheer.post_id, m.id);
+    end if;
   else
     delete from cheers c where c.post_id = cheer.post_id and c.member_id = m.id;
   end if;
@@ -424,6 +492,25 @@ end $$;
 create or replace function mark_notifs_read() returns void language sql security definer set search_path = public as
 $$ update notifications set read = true where member_id = current_member_id() $$;
 
+-- 순위·연속 기록용: lo 전날까지 이어진 "연속 활동일 수"(회원별). 앱은 lo 부터의 기록만 받아 와서 여기서 이어 센다.
+-- 활동한 날 = 매일형은 그날 목표를 채운 날, 누적형은 기록한 날 (js/core/scoring.js 와 같은 규칙).
+create or replace function streak_seeds(lo date) returns jsonb language plpgsql stable security definer set search_path = public as $$
+begin
+  perform _approved();
+  return coalesce((
+    with raw as (
+      select p.id as pid, p.member_id, c.mode, c.unit, _daily_amount(c) as goal, e.date, e.amount
+      from entries e join participations p on p.id = e.participation_id join challenges c on c.id = p.challenge_id
+      join members mm on mm.id = p.member_id and mm.status = 'approved'
+      where p.status = 'active' and e.date < lo),
+    sums as (select pid, member_id, mode, unit, goal, date, sum(amount) as s from raw group by pid, member_id, mode, unit, goal, date),
+    act as (select distinct member_id, date from sums
+            where mode = 'total' or (unit = 'done' and s > 0) or (unit <> 'done' and s >= goal)),
+    isl as (select member_id, date, date - (row_number() over (partition by member_id order by date))::int as g from act),
+    runs as (select member_id, max(date) as last, count(*)::int as n from isl group by member_id, g)
+    select jsonb_object_agg(member_id, n) from runs where last = lo - 1), '{}'::jsonb);
+end $$;
+
 -- ───────────────────────── 사범 관리
 create or replace function create_notice(p_text text) returns jsonb language plpgsql security definer set search_path = public as $$
 declare m members := _coach(); n notices;
@@ -452,6 +539,8 @@ begin
   perform _check_pin(new_pin);
   update members set pin_hash = crypt(new_pin, gen_salt('bf', 8)), failed = 0, locked_until = null where id = admin_reset_pin.member_id;
   if not found then raise exception '회원을 찾을 수 없어요'; end if;
+  delete from auth_fails f where f.kind = 'login' and f.key = (select lower(x.nickname) from members x where x.id = admin_reset_pin.member_id);
+  delete from devices d where d.member_id = admin_reset_pin.member_id;   -- 잃어버린 폰 등 모든 기기 로그아웃
 end $$;
 
 create or replace function admin_remove_member(member_id uuid) returns text[] language plpgsql security definer set search_path = public as $$
@@ -468,7 +557,8 @@ create or replace function admin_set_role(member_id uuid, make_coach boolean) re
 declare m members := _coach();
 begin
   if member_id = m.id and not make_coach then raise exception '본인의 사범 권한은 뺄 수 없어요'; end if;
-  update members set role = case when make_coach then 'coach' else 'member' end
+  update members set role = case when make_coach then 'coach' else 'member' end,
+    grade = case when not make_coach and grade = '사범' then '성인' else grade end
   where id = admin_set_role.member_id and status = 'approved';
   if not found then raise exception '승인된 회원만 바꿀 수 있어요'; end if;
 end $$;
@@ -493,7 +583,10 @@ begin
       'member', member_json(m),
       'done', exists (select 1 from entries e join participations p on p.id = e.participation_id
                       where p.member_id = m.id and p.status = 'active' and e.date = kst_today()),
-      'active', (select count(*) from participations p where p.member_id = m.id and p.status = 'active'))
+      -- 오늘 진행 중인 챌린지만 센다(끝난 챌린지는 빼고)
+      'active', (select count(*) from participations p join challenges c on c.id = p.challenge_id
+                 where p.member_id = m.id and p.status = 'active'
+                   and p.start_date <= kst_today() and p.start_date + c.days - 1 >= kst_today()))
     order by m.created_at) from members m where m.status = 'approved'), '[]'::jsonb);
 end $$;
 
@@ -503,6 +596,14 @@ begin
   return coalesce((select jsonb_agg(jsonb_build_object('id', r.id, 'postId', r.post_id, 'reason', r.reason,
       'post', jsonb_build_object('id', p.id, 'text', p.text)))
     from reports r join posts p on p.id = r.post_id where not p.hidden), '[]'::jsonb);
+end $$;
+
+-- 한 사람이 사진을 끝없이 올려 저장 공간을 채우지 못하게(글 4장 × 125개 분량)
+create or replace function photo_quota_ok() returns boolean language plpgsql stable security definer set search_path = public as $$
+begin
+  if to_regclass('storage.objects') is null then return true; end if;
+  return (select count(*) from storage.objects o where o.bucket_id = 'photos'
+          and split_part(o.name, '/', 1) = current_member_id()::text) < 500;
 end $$;
 
 -- ───────────────────────── 권한 · RLS
@@ -518,6 +619,7 @@ alter table comments enable row level security;
 alter table reports enable row level security;
 alter table notices enable row level security;
 alter table notifications enable row level security;
+alter table auth_fails enable row level security;
 
 -- 직접 쓰기는 막고 읽기만 허용. pin_hash 같은 열은 아예 못 읽게 열 단위로 권한을 준다.
 revoke all on all tables in schema public from anon, authenticated;
@@ -545,7 +647,6 @@ create policy r_notifs on notifications for select to authenticated using (membe
 
 revoke all on all functions in schema public from public, anon;
 grant execute on all functions in schema public to authenticated;
-grant execute on function check_join_code(text) to anon;
 -- 내부 도우미(_로 시작)는 다른 함수 안에서만 쓴다
 do $lock$
 declare f record;
@@ -558,16 +659,22 @@ end
 $lock$;
 
 -- ───────────────────────── 사진 저장소 (Supabase 에서만 실행됨)
+
 do $storage$
 begin
   if to_regclass('storage.objects') is null then return; end if;
-  insert into storage.buckets (id, name, public) values ('photos', 'photos', false) on conflict (id) do update set public = false;
+  -- JPEG 만, 한 장 3MB 까지(앱은 1280px 로 줄여서 보통 300KB 안팎)
+  insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+  values ('photos', 'photos', false, 3145728, '{image/jpeg}')
+  on conflict (id) do update set public = false, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
   execute 'drop policy if exists horim_photos_read on storage.objects';
   execute $p$create policy horim_photos_read on storage.objects for select to authenticated
     using (bucket_id = 'photos' and public.is_approved())$p$;
   execute 'drop policy if exists horim_photos_insert on storage.objects';
   execute $p$create policy horim_photos_insert on storage.objects for insert to authenticated
-    with check (bucket_id = 'photos' and public.is_approved() and (storage.foldername(name))[1] = public.current_member_id()::text)$p$;
+    with check (bucket_id = 'photos' and public.is_approved()
+      and name ~ ('^' || public.current_member_id()::text || '/[0-9a-f-]{36}\.jpg$')
+      and public.photo_quota_ok())$p$;
   execute 'drop policy if exists horim_photos_delete on storage.objects';
   execute $p$create policy horim_photos_delete on storage.objects for delete to authenticated
     using (bucket_id = 'photos' and ((storage.foldername(name))[1] = public.current_member_id()::text or public.is_coach()))$p$;
@@ -583,3 +690,6 @@ begin
   end if;
 end
 $rt$;
+
+-- 맨 아래 결과 칸에 지금 가입 코드가 보여요. 사범님이 이 코드로 맨 먼저 가입하세요.
+select join_code as "가입 코드" from settings where id = 1;

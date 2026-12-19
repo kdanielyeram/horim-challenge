@@ -32,6 +32,27 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 await splash.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 320, fill: 'forwards' }).finished;
 splash.remove();
 
+// 새 버전 배포: 열 때·돌아올 때마다 확인 → 새 버전이 자리 잡으면(controllerchange) 바로 바꾼다.
+// 쓰던 글이 있으면 끊지 않고 위쪽 버튼으로 알려 준다.
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  const hadController = !!navigator.serviceWorker.controller;
+  let pending = false;
+  const reloadNow = () => location.reload();
+  const offer = () => {
+    if (document.querySelector('.update-bar')) return;
+    const b = document.createElement('button');
+    b.className = 'new-pill update-bar';
+    b.textContent = '새 버전이 준비됐어요 · 눌러서 바꾸기';
+    b.onclick = reloadNow;
+    document.getElementById('app').append(b);
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || pending) return;   // 처음 설치는 그냥 둔다
+    pending = true;
+    const busyNow = router.isDirty() || router.current().overlays.length > 0;   // 쓰는 중이거나 시트가 열려 있으면 묻는다
+    if (!busyNow) reloadNow(); else offer();
+  });
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });
+  }).catch(() => {});
 }

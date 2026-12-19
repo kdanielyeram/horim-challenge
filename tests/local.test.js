@@ -73,7 +73,7 @@ test('entry outside 7-day window rejected and late flag set', async () => {
   const ch = await api.challenges.create({ ...daily }, { inviteIds: [], startOption: 'today' });
   const [{ part }] = (await api.challenges.myParticipations()).filter(x => x.ch.id === ch.id);
   // 시작일을 앞당겨 지난 날 기록을 허용
-  await api._debugSetStart(part.id, '2026-12-01');
+  await api._debugSetStart(part.id, '2026-12-14');
   await assert.rejects(api.entries.add({ partId: part.id, date: '2026-12-13', amount: 30 }), /최근 7일까지만/);
   const e = await api.entries.add({ partId: part.id, date: '2026-12-19', amount: 30 });
   assert.equal(e.late, true);
@@ -192,7 +192,7 @@ test('today status', async () => {
 
 test('review: 사범 grade sign-up stays member on approval; coach rights are explicit; coaches cannot be removed', async () => {
   const { api, coach } = await setup();
-  const fake = await api.auth.register({ joinCode: '0000', nickname: '가짜사범', pin: '3333', grade: '사범', cls: '성인', rank: '' });
+  const fake = await api.auth.register({ joinCode: '0000', nickname: '가짜사범', pin: '3333', grade: '성인', cls: '성인', rank: '' });
   await api.auth.logout();
   await api.auth.login({ nickname: '관장님', pin: '1111' });
   await api.admin.approve(fake.id, true);
@@ -209,4 +209,123 @@ test('review: challenge tag keeps only a short title and a numeric day', async (
   await api.auth.login({ nickname: '관장님', pin: '1111' });
   const p = await api.posts.create({ text: 'x', challengeTag: { title: 'a'.repeat(200), day: '<img onerror=1>', evil: 1 } });
   assert.deepEqual(p.challengeTag, { title: 'a'.repeat(60), day: null });
+});
+
+const total = { title: '옆차기', category: 'tkd', exercise: '옆차기', unit: 'reps', mode: 'total', target: 300, days: 7 };
+
+test('fix: unknown nickname and wrong PIN give the same message', async () => {
+  const { api } = await setup();
+  const msg = p => p.then(() => '', e => e.message);
+  const a = await msg(api.auth.login({ nickname: '없는사람', pin: '1234' }));
+  const b = await msg(api.auth.login({ nickname: '민준', pin: '0000' }));
+  assert.equal(a, '닉네임 또는 PIN이 맞지 않아요');
+  assert.equal(b, a);
+});
+
+test('fix: turning a cheer off and on again notifies once', async () => {
+  const { api } = await setup();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  const p = await api.posts.create({ text: '완료' });
+  await api.auth.logout();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  await api.posts.cheer(p.id, true); await api.posts.cheer(p.id, false); await api.posts.cheer(p.id, true);
+  await api.auth.logout();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  assert.equal((await api.notifs.list()).filter(n => n.kind === 'cheer').length, 1);
+});
+
+test('fix: entries after the end are rejected, daily amount fixed, cumulative capped', async () => {
+  const { api } = await setup();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  await api.challenges.create({ ...daily, days: 5 });
+  const [x] = await api.challenges.myParticipations();
+  await api._debugSetStart(x.part.id, '2026-12-14');
+  await assert.rejects(api.entries.add({ partId: x.part.id, date: '2026-12-20', amount: 30 }), /기간이 끝난/);
+  const ok = await api.entries.add({ partId: x.part.id, date: '2026-12-18', amount: 99999 });
+  assert.equal(ok.amount, 30);
+  await api.challenges.create(total);
+  const t = (await api.challenges.myParticipations()).find(y => y.ch.mode === 'total');
+  await assert.rejects(api.entries.add({ partId: t.part.id, date: '2026-12-20', amount: 10001 }), /최대 10000/);
+});
+
+test('fix: accepting a cumulative invite late keeps the shared end date', async () => {
+  const { api, kid } = await setup();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  const c = await api.challenges.create(total, { inviteIds: [kid.id] });
+  const db0 = api._load(); db0.challenges.find(y => y.id === c.id).endDate = '2026-12-20'; api._save(db0);
+  const before = '2026-12-20';
+  await api.auth.logout();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  const [x] = await api.challenges.myParticipations();
+  await api.challenges.respond(x.part.id, true, 'tomorrow');
+  assert.equal(api._load().challenges.find(y => y.id === c.id).endDate, before);
+});
+
+test('fix: range returns the streak seed from entries before the window', async () => {
+  const { api } = await setup();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  await api.challenges.create({ ...daily, unit: 'done', days: 100 });
+  const [x] = await api.challenges.myParticipations();
+  const db = api._load();
+  db.parts.find(p => p.id === x.part.id).startDate = '2026-07-01';
+  for (const d of ['2026-08-26', '2026-08-27', '2026-08-28', '2026-08-29', '2026-08-30']) {
+    db.entries.push({ id: d, participationId: x.part.id, memberId: x.part.memberId, date: d, amount: 1, memo: '', late: false, createdAt: d });
+  }
+  api._save(db);
+  const r = await api.entries.range({ from: '2026-12-09', to: '2026-12-20' });
+  assert.equal(r.seeds.date, '2026-08-30');
+  assert.equal(r.seeds.byMember[x.part.memberId], 5);
+  assert.equal(r.entries.length, 0);
+});
+
+test('review2: last coach cannot withdraw; demoting drops the 사범 grade', async () => {
+  const { api, kid } = await setup();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  await assert.rejects(api.auth.withdraw(), /마지막 사범/);
+  await api.admin.setRole(kid.id, true);
+  await api.auth.logout();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  await api.auth.updateProfile({ grade: '사범' });
+  await api.auth.logout();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  await api.admin.setRole(kid.id, false);
+  assert.equal((await api.members.list()).find(m => m.id === kid.id).grade, '성인');
+});
+
+test('review2: only the first member may sign up as 사범', async () => {
+  const { api } = await setup();
+  await assert.rejects(api.auth.register({ joinCode: '0000', nickname: '사칭', pin: '1234', grade: '사범', cls: '성인' }), /사범/);
+});
+
+test('review2: rejecting only works on pending sign-ups; pending users see only themselves', async () => {
+  const { api, kid } = await setup();
+  const p = await api.auth.register({ joinCode: '0000', nickname: '새싹', pin: '1234', grade: '고1', cls: '일반' });
+  assert.deepEqual((await api.members.list()).map(m => m.id), [p.id]);
+  await api.auth.logout();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  await api.admin.approve(kid.id, false);
+  assert.ok((await api.members.list()).some(m => m.id === kid.id));
+});
+
+test('review2: hidden posts cannot be cheered or commented', async () => {
+  const { api } = await setup();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  const p = await api.posts.create({ text: '숨길 글' });
+  await api.auth.logout();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  await api.admin.hidePost(p.id);
+  await assert.rejects(api.posts.cheer(p.id, true), /찾을 수 없어요/);
+  await assert.rejects(api.posts.comment(p.id, '응원'), /찾을 수 없어요/);
+});
+
+test('review2: today status counts only running challenges; days over 100 refused', async () => {
+  const { api, kid } = await setup();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  await api.challenges.create({ ...daily, days: 3 });
+  const [x] = await api.challenges.myParticipations();
+  await api._debugSetStart(x.part.id, '2026-12-01');
+  await assert.rejects(api.challenges.create({ ...daily, days: 365 }), /1~100일/);
+  await api.auth.logout();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  assert.equal((await api.admin.todayStatus()).find(r => r.member.id === kid.id).active, 0);
 });

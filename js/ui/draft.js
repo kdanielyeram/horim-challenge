@@ -5,7 +5,14 @@ export const draft = {
   get(key) { try { return JSON.parse(localStorage.getItem(K(key))); } catch { return null; } },
   set(key, data) { localStorage.setItem(K(key), JSON.stringify(data)); },
   has(key) { return !!localStorage.getItem(K(key)); },
-  clear(key) { localStorage.removeItem(K(key)); },
+  clear(key) { localStorage.removeItem(K(key)); draft.putFiles(key, []); },
+  // 사진처럼 큰 것은 IndexedDB 에. items: [{ file, crop, blob }] (지원 안 되는 브라우저에서는 조용히 건너뜀)
+  async putFiles(key, items) {
+    try { await idb('readwrite', st => (items.length ? st.put(items, key) : st.delete(key))); } catch { /* 저장 못 함 */ }
+  },
+  async getFiles(key) {
+    try { return (await idb('readonly', st => st.get(key))) || []; } catch { return []; }
+  },
   // 폼을 묶는다. onDirty(bool) 은 내용이 생겼는지 알려준다.
   bind(form, key, onDirty) {
     const read = () => {
@@ -38,3 +45,18 @@ export const draft = {
     return { restored: !!saved, save, read };
   },
 };
+
+function idb(mode, fn) {
+  return new Promise((ok, no) => {
+    const open = indexedDB.open('horim-drafts', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('files');
+    open.onerror = () => no(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('files', mode);
+      const req = fn(tx.objectStore('files'));
+      tx.oncomplete = () => { db.close(); ok(req?.result); };
+      tx.onerror = tx.onabort = () => { db.close(); no(tx.error); };
+    };
+  });
+}
