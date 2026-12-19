@@ -92,6 +92,11 @@ export async function createSupa({ url, key, client } = {}) {
     mode: 'server',
     auth: {
       checkJoinCode: code => call('check_join_code', { code: String(code) }),
+      async checkNickname({ joinCode, nickname }) {
+        const r = await call('check_nickname', { join_code: String(joinCode), nickname: String(nickname || '') });
+        if (r?.error) fail(r.error);
+        return { ok: true };
+      },
       async register({ joinCode, nickname, pin, grade, cls, rank }) {
         const r = await call('register', { join_code: String(joinCode), nickname, pin: String(pin), grade, cls, rank: rank || '' });
         if (r?.error) fail(r.error);

@@ -2,11 +2,17 @@
 import { api } from '../data/api.js';
 import { router } from '../ui/router.js';
 import { header, esc, on } from '../ui/dom.js';
-import { toast, haptic, spring } from '../ui/motion.js';
+import { toast, haptic, spring, stamp } from '../ui/motion.js';
 import { GRADES, CLASSES } from '../core/catalog.js';
 import { state, refreshMe } from '../state.js';
 
 const join = { code: '', nickname: '', grade: '', cls: '', rank: '' };
+
+// 이 폰에서 마지막으로 쓴 닉네임(로그인 칸을 미리 채운다). PIN 은 저장하지 않는다.
+const LAST_NICK = 'horim:last-nick';
+const rememberNick = n => { try { localStorage.setItem(LAST_NICK, n); } catch { /* 저장 못 해도 괜찮다 */ } };
+const nim = n => (String(n || '').endsWith('님') ? String(n || '') : `${n || ''}님`);   // '관장님님' 방지
+const lastNick = () => { try { return localStorage.getItem(LAST_NICK) || ''; } catch { return ''; } };
 
 export const rootFor = me => (!me ? 'welcome' : me.status !== 'approved' ? 'pending' : 'home');
 
@@ -34,6 +40,7 @@ function keypad(host, { onDone }) {
     const b = e.target.closest('[data-k]');
     if (!b || !host.contains(b) || e.button > 0) return;
     e.preventDefault();          // 포커스·이어지는 click 막기
+    if (document.activeElement?.matches?.('input, textarea')) document.activeElement.blur();   // 폰 키보드 내리기
     press(b);
   });
   host.addEventListener('click', e => {   // 키보드(Enter·Space)로 누른 경우만
@@ -97,7 +104,7 @@ export function registerOnboarding() {
         <div class="onb"><h1>가입 코드를 알려 주세요</h1>
         <p class="muted">도장에서 받은 코드를 입력해야 가입할 수 있어요.</p>
         <label class="field" style="margin-top:22px"><span>가입 코드</span>
-        <input class="input" name="code" autocomplete="off" inputmode="text" value="${esc(join.code)}" placeholder="예: 0000"></label>
+        <input class="input" name="code" autocomplete="off" inputmode="text" value="${esc(join.code)}" placeholder="사범님께 받은 코드"></label>
         <p class="err-text"></p><div class="grow-space"></div>
         <button class="btn primary block" data-act="next">다음</button></div>`;
       const input = el.querySelector('input');
@@ -147,8 +154,9 @@ export function registerOnboarding() {
     render(el) {
       el.innerHTML = `${header({ title: '', back: true })}
         <div class="onb"><h1>나를 소개해 주세요</h1>
-        <label class="field" style="margin-top:18px"><span>닉네임 (2~10자)</span>
-          <input class="input" name="nickname" maxlength="10" value="${esc(join.nickname)}" placeholder="친구들이 알아볼 이름"></label>
+        <label class="field" style="margin-top:18px"><span>닉네임 · 로그인 아이디 (2~10자)</span>
+          <input class="input" name="nickname" maxlength="10" autocomplete="username" enterkeyhint="next" value="${esc(join.nickname)}" placeholder="친구들이 알아볼 이름"></label>
+        <p class="tiny faint nick-help">로그인할 때 이 닉네임과 PIN을 써요. 같은 이름이 이미 있으면 '민준07'처럼 숫자나 글자를 붙여 주세요.</p>
         <div class="field"><span>학년</span>${chips('grade', GRADES.filter(g => g !== '사범'), join.grade)}
           <p class="tiny faint">현재는 중학교 3학년부터 참여할 수 있어요.</p></div>
         <div class="field"><span>반</span>${chips('cls', CLASSES, join.cls)}</div>
@@ -159,14 +167,23 @@ export function registerOnboarding() {
       const err = el.querySelector('.err-text');
       bindChips(el, (name, v) => { join[name] = v; if (name === 'grade' && v === '사범') { join.cls = '성인'; el.querySelectorAll('[data-name=cls] .chip').forEach(c => c.classList.toggle('on', c.dataset.v === '성인')); } });
       el.querySelector('[data-act=back]').onclick = () => router.back();
-      el.querySelector('[data-act=next]').onclick = () => {
+      const nextBtn = el.querySelector('[data-act=next]');
+      nextBtn.onclick = async () => {
         join.nickname = el.querySelector('[name=nickname]').value.trim();
         join.rank = el.querySelector('[name=rank]').value.trim();
         if (join.nickname.length < 2) return (err.textContent = '닉네임을 2자 이상 적어 주세요');
         if (!join.grade) return (err.textContent = '학년을 골라 주세요');
         if (!join.cls) return (err.textContent = '반을 골라 주세요');
         err.textContent = '';
-        router.go('join-pin');
+        // PIN 을 두 번 누르기 전에 닉네임이 비었는지 먼저 확인한다
+        nextBtn.disabled = true; nextBtn.textContent = '확인하는 중…';
+        try {
+          await api.auth.checkNickname({ joinCode: join.code, nickname: join.nickname });
+          router.go('join-pin');
+        } catch (e) {
+          err.textContent = e.message;
+          el.querySelector('[name=nickname]').focus();
+        } finally { nextBtn.disabled = false; nextBtn.textContent = '다음'; }
       };
     },
   });
@@ -200,9 +217,10 @@ export function registerOnboarding() {
           }
           try {
             await api.auth.register({ joinCode: join.code, nickname: join.nickname, pin, grade: join.grade, cls: join.cls, rank: join.rank });
+            rememberNick(join.nickname);
             Object.assign(join, { code: '', nickname: '', grade: '', cls: '', rank: '' });
-            await enterApp();
-            toast(state.me?.status === 'approved' ? '환영해요! 첫 회원이라 사범(관리자)으로 시작해요' : '가입 신청 완료!');
+            await refreshMe();
+            await router.reset('join-welcome');
             return true;
           } catch (e) {
             err.textContent = e.message;
@@ -221,7 +239,7 @@ export function registerOnboarding() {
       el.innerHTML = `${header({ title: '', back: true })}
         <div class="onb"><h1>다시 만나서 반가워요</h1>
         <label class="field" style="margin-top:18px"><span>닉네임</span>
-          <input class="input" name="nickname" maxlength="10" autocomplete="username"></label>
+          <input class="input" name="nickname" maxlength="10" autocomplete="username" enterkeyhint="done" placeholder="가입할 때 정한 닉네임" value="${esc(lastNick())}"></label>
         <p class="small muted" style="text-align:center;margin-top:6px">PIN 4자리</p>
         <div class="pad"></div><p class="err-text" style="text-align:center"></p>
         <p class="tiny faint" style="text-align:center">PIN을 잊었다면 사범님께 말해 주세요. 바로 초기화해 드려요.</p></div>`;
@@ -233,12 +251,38 @@ export function registerOnboarding() {
           if (!nick.value.trim()) { err.textContent = '닉네임을 먼저 적어 주세요'; return false; }
           try {
             await api.auth.login({ nickname: nick.value, pin });
+            rememberNick(nick.value.trim());
             await enterApp();
             return true;
           } catch (e) { err.textContent = e.message; return false; }
         },
       });
-      setTimeout(() => nick.focus(), 350);
+      nick.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); nick.blur(); } });   // 엔터 → 키보드 내리고 키패드로
+      if (!nick.value) setTimeout(() => nick.focus(), 350);
+    },
+  });
+
+  // 가입 직후: 바로 이어서 쓰게 환영하고, 로그인 정보가 무엇인지 한 번 알려 준다.
+  router.register('join-welcome', {
+    tabbar: false,
+    render(el) {
+      const me = state.me || {};
+      const ok = me.status === 'approved';
+      const coach = me.role === 'coach';
+      el.innerHTML = `<div class="onb welcome-done" style="text-align:center">
+        <div class="grow-space"></div>
+        <img src="assets/logo-black.png" alt="" class="onb-logo dark-logo-invert">
+        <h1>환영해요, ${esc(nim(me.nickname))}!</h1>
+        <p class="muted">${coach ? '첫 회원이라 관리자 사범님으로 시작해요.' : ok ? '오늘부터 호림 챌린지를 함께해요.' : '가입 신청이 들어갔어요. 사범님이 승인하면 바로 시작할 수 있어요.'}</p>
+        <div class="card flat login-info">
+          <p class="small"><b>로그인 정보</b></p>
+          <p class="small muted">아이디는 닉네임 <b>${esc(me.nickname || '')}</b>, 비밀번호는 방금 정한 <b>PIN 4자리</b>예요.<br>이 폰에서는 다음부터 자동으로 들어와요.</p>
+          ${coach ? '<p class="small muted">학생들에게 알려 주기 전에 <b>설정 → 사범 관리</b>에서 학생용 가입 코드를 새로 정해 주세요.</p>' : ''}
+        </div>
+        <div class="grow-space"></div>
+        <button class="btn primary block" data-act="start">${ok ? '시작하기' : '확인'}</button></div>`;
+      el.querySelector('[data-act=start]').onclick = () => enterApp();
+      setTimeout(() => { const h = el.querySelector('h1'); if (h?.isConnected) stamp(h); }, 380);
     },
   });
 
@@ -249,7 +293,7 @@ export function registerOnboarding() {
         <div class="grow-space"></div>
         <img src="assets/logo-black.png" alt="" class="onb-logo dark-logo-invert" style="opacity:.85">
         <h1>사범님 승인을 기다리고 있어요</h1>
-        <p class="muted">${esc(state.me?.nickname || '')}님, 가입 신청이 들어갔어요.<br>도장에서 사범님이 확인하면 바로 시작할 수 있어요.</p>
+        <p class="muted">${esc(nim(state.me?.nickname))}, 가입 신청이 들어갔어요.<br>도장에서 사범님이 확인하면 바로 시작할 수 있어요.</p>
         <div class="grow-space"></div>
         <div class="stack" style="gap:10px"><button class="btn primary block" data-act="re">승인됐는지 확인하기</button>
         <button class="btn ghost block" data-act="out">다른 닉네임으로 로그인</button></div></div>`;

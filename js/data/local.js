@@ -84,6 +84,14 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
     mode: 'demo',
     auth: {
       async checkJoinCode(code) { return String(code).trim() === load().settings.joinCode; },
+      async checkNickname({ joinCode, nickname }) {
+        const db = load();
+        if (String(joinCode).trim() !== db.settings.joinCode) fail('가입 코드가 맞지 않아요. 처음부터 다시 해 주세요');
+        const n = String(nickname || '').trim();
+        if (n.length < 2 || n.length > 10) fail('닉네임은 2~10자로 정해 주세요');
+        if (db.members.some(m => m.nickname.toLowerCase() === n.toLowerCase())) fail(`이미 '${n}' 닉네임을 쓰는 회원이 있어요. ${n}07, ${n}_입시처럼 숫자나 글자를 붙여 주세요`);
+        return { ok: true };
+      },
       async register({ joinCode, nickname, pin, grade, cls, rank }) {
         const db = load();
         if (String(joinCode).trim() !== db.settings.joinCode) fail('가입 코드가 맞지 않아요');

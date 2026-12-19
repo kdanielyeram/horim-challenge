@@ -46,11 +46,14 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') {
     b.onclick = reloadNow;
     document.getElementById('app').append(b);
   };
+  // 안전한 때 = 맨 앞 화면(첫 화면·탭)에 있고, 열린 창도 쓰던 글도 없을 때. 가입·글쓰기 도중에는 절대 새로고침하지 않는다.
+  const safe = () => { const s = router.current(); return !s.stack.length && !s.overlays.length && !router.isDirty(); };
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController || pending) return;   // 처음 설치는 그냥 둔다
     pending = true;
-    const busyNow = router.isDirty() || router.current().overlays.length > 0;   // 쓰는 중이거나 시트가 열려 있으면 묻는다
-    if (!busyNow) reloadNow(); else offer();
+    if (safe()) return reloadNow();
+    if (router.isDirty()) offer();             // 글 쓰는 중이면 버튼으로만 알려 준다
+    const stop = router.onChange(() => { if (safe()) { stop(); reloadNow(); } });
   });
   navigator.serviceWorker.register('sw.js').then(reg => {
     document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') reg.update().catch(() => {}); });

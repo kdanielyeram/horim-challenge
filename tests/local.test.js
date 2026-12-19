@@ -329,3 +329,11 @@ test('review2: today status counts only running challenges; days over 100 refuse
   await api.auth.login({ nickname: '관장님', pin: '1111' });
   assert.equal((await api.admin.todayStatus()).find(r => r.member.id === kid.id).active, 0);
 });
+
+test('checkNickname reports taken names before the PIN step', async () => {
+  const { api } = await setup();
+  assert.deepEqual(await api.auth.checkNickname({ joinCode: '0000', nickname: '새친구' }), { ok: true });
+  await assert.rejects(api.auth.checkNickname({ joinCode: '0000', nickname: '민준' }), /이미 '민준'/);
+  await assert.rejects(api.auth.checkNickname({ joinCode: '0000', nickname: '민' }), /2~10자/);
+  await assert.rejects(api.auth.checkNickname({ joinCode: '1234', nickname: '새친구' }), /가입 코드/);
+});

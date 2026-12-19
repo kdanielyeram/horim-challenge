@@ -353,3 +353,15 @@ test('review2: the starting join code is random, not a public 0000', async () =>
   assert.notEqual(code, '0000');
   assert.match(code, /^[A-Z0-9]{6}$/);
 });
+
+test('nickname check before PIN: needs the join code, reports taken names', async () => {
+  await db.exec('delete from auth_fails');
+  assert.deepEqual(await rpc(U.stranger, 'check_nickname', { join_code: '0000', nickname: '새친구' }), { ok: true });
+  const [{ nickname: taken }] = await db.query('select nickname from members limit 1').then(r => r.rows);
+  assert.match((await rpc(U.stranger, 'check_nickname', { join_code: '0000', nickname: ` ${taken.toUpperCase()} ` })).error, new RegExp(`이미 '${taken.toUpperCase()}'`));
+  assert.match((await rpc(U.stranger, 'check_nickname', { join_code: '0000', nickname: '민' })).error, /2~10자/);
+  // 가입 코드 없이는 회원 이름을 알아볼 수 없다
+  assert.match((await rpc(U.stranger, 'check_nickname', { join_code: '9999', nickname: taken })).error, /가입 코드/);
+  await rejects(rpc(null, 'check_nickname', { join_code: '0000', nickname: taken }), /permission denied/);
+  await db.exec('delete from auth_fails');
+});

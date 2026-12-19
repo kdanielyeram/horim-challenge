@@ -118,6 +118,9 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 :root[data-theme="dark"] .onb-logo, .dark-logo-invert { filter: invert(1) hue-rotate(180deg); }
 .onb h1 { font-size: 26px; margin: 10px 0 6px; }
 .onb .grow-space { flex: 1; }
+.welcome-done .login-info { text-align: left; padding: 14px 16px; margin-top: 18px; display: grid; gap: 6px; }
+.welcome-done .login-info p { margin: 0; }
+.nick-help { margin: 6px 2px 0; }
 .onb-foot { padding-top: 16px; }
 .consent-list { display: flex; flex-direction: column; gap: 10px; margin: 18px 0; }
 .consent-list li { list-style: none; display: flex; gap: 10px; align-items: flex-start; font-size: 14px; }

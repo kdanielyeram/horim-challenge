@@ -219,6 +219,25 @@ begin
   return false;
 end $$;
 
+-- 가입 중 PIN 을 정하기 전에 닉네임(=로그인 아이디)이 비었는지 알려 준다. 가입 코드를 아는 사람만 물어볼 수 있다.
+create or replace function check_nickname(join_code text, nickname text) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+#variable_conflict use_variable
+declare n text := trim(coalesce(nickname, '')); msg text;
+begin
+  if auth.uid() is null then raise exception '세션이 없어요. 앱을 다시 열어 주세요'; end if;
+  msg := _throttled('join', '');
+  if msg is not null then return jsonb_build_object('error', msg); end if;
+  if trim(coalesce(join_code, '')) is distinct from (select s.join_code from settings s where s.id = 1) then
+    perform _fail('join', '');
+    return jsonb_build_object('error', '가입 코드가 맞지 않아요. 처음부터 다시 해 주세요');
+  end if;
+  if char_length(n) not between 2 and 10 then return jsonb_build_object('error', '닉네임은 2~10자로 정해 주세요'); end if;
+  if exists (select 1 from members x where lower(x.nickname) = lower(n)) then
+    return jsonb_build_object('error', format('이미 ''%s'' 닉네임을 쓰는 회원이 있어요. %s07, %s_입시처럼 숫자나 글자를 붙여 주세요', n, n, n));
+  end if;
+  return jsonb_build_object('ok', true);
+end $$;
+
 create or replace function register(join_code text, nickname text, pin text, grade text, cls text, rank text default '')
 returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 #variable_conflict use_variable
