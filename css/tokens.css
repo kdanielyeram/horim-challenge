@@ -1,0 +1,65 @@
+:root {
+  --navy: #1F2E7A;
+  --navy-2: #2C3F9E;
+  --crimson: #B3202A;
+  --crimson-2: #D63A43;
+  --ink: #141414;
+  --hanji: #F6F1E7;
+
+  --bg: var(--hanji);
+  --surface: #FFFDF8;
+  --surface-2: #EFE8DA;
+  --line: rgba(20, 20, 20, .08);
+  --text: var(--ink);
+  --text-2: rgba(20, 20, 20, .62);
+  --text-3: rgba(20, 20, 20, .40);
+  --accent: var(--navy);
+  --accent-ink: #fff;
+  --danger: var(--crimson);
+  --glass: rgba(255, 253, 248, .72);
+  --shadow-1: 0 1px 2px rgba(31, 46, 122, .06), 0 4px 16px rgba(31, 46, 122, .06);
+  --shadow-2: 0 8px 32px rgba(20, 20, 20, .16);
+
+  --font: "Pretendard Variable", Pretendard, -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", system-ui, sans-serif;
+
+  --r-card: 20px;
+  --r-btn: 14px;
+  --r-pill: 999px;
+  --gap: 16px;
+
+  --ease-out: cubic-bezier(.22, 1, .36, 1);
+  --ease-in-out: cubic-bezier(.65, 0, .35, 1);
+  --dur-screen: 300ms;
+  --dur-fast: 160ms;
+
+  --tabbar-h: 64px;
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-t: env(safe-area-inset-top, 0px);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121212;
+    --surface: #1C1C1E;
+    --surface-2: #26262A;
+    --line: rgba(255, 255, 255, .08);
+    --text: #F4F1EA;
+    --text-2: rgba(244, 241, 234, .64);
+    --text-3: rgba(244, 241, 234, .38);
+    --accent: #6F82E8;
+    --glass: rgba(28, 28, 30, .72);
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, .3), 0 4px 16px rgba(0, 0, 0, .25);
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #121212;
+  --surface: #1C1C1E;
+  --surface-2: #26262A;
+  --line: rgba(255, 255, 255, .08);
+  --text: #F4F1EA;
+  --text-2: rgba(244, 241, 234, .64);
+  --text-3: rgba(244, 241, 234, .38);
+  --accent: #6F82E8;
+  --glass: rgba(28, 28, 30, .72);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .3), 0 4px 16px rgba(0, 0, 0, .25);
+}

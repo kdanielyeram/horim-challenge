@@ -1,0 +1,64 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { CATALOG, GRADES, CLASSES, validateChallenge, describe, dailyAmount } from '../js/core/catalog.js';
+
+test('grades are exactly 중3 and up', () => {
+  assert.deepEqual(GRADES, ['중3', '고1', '고2', '고3', '성인', '사범']);
+  assert.ok(!GRADES.some(g => /중[12]|초/.test(g)));
+});
+
+test('classes', () => assert.deepEqual(CLASSES, ['입시반', '일반', '성인']));
+
+test('poomsae lists', () => {
+  const tkd = CATALOG.find(c => c.id === 'tkd');
+  assert.equal(tkd.groups.find(g => g.id === 'poomsae-geup').items.length, 8);
+  assert.ok(tkd.groups.find(g => g.id === 'poomsae-dan').items.includes('일여'));
+  assert.ok(tkd.groups.find(g => g.id === 'kicks').items.includes('턴차기'));
+});
+
+test('categories cover tkd, bodyweight, gym, wod', () => {
+  assert.deepEqual(CATALOG.map(c => c.id), ['tkd', 'body', 'gym', 'wod']);
+});
+
+test('total mode needs endDate', () => {
+  const r = validateChallenge({ title: 'x', mode: 'total', target: 300, exercise: '옆차기', unit: 'reps' });
+  assert.equal(r.ok, false);
+  assert.equal(r.field, 'endDate');
+});
+
+test('daily mode needs days', () => {
+  const r = validateChallenge({ mode: 'daily', exercise: '푸시업', unit: 'reps', perSet: 50, sets: 3 });
+  assert.equal(r.field, 'days');
+});
+
+test('exercise required', () => {
+  assert.equal(validateChallenge({ mode: 'daily', unit: 'reps', perSet: 10, sets: 1, days: 3 }).field, 'exercise');
+});
+
+test('valid daily', () => {
+  assert.deepEqual(validateChallenge({ mode: 'daily', exercise: '푸시업', unit: 'reps', perSet: 50, sets: 3, days: 14 }), { ok: true });
+});
+
+test('describe total', () => {
+  assert.equal(describe({ mode: 'total', exercise: '옆차기', unit: 'reps', target: 300, days: 7 }), '옆차기 300회 · 7일 안에');
+});
+
+test('describe daily sets', () => {
+  assert.equal(describe({ mode: 'daily', exercise: '푸시업', unit: 'reps', perSet: 50, sets: 3, days: 14 }), '푸시업 50회 × 3세트 · 매일 · 14일');
+});
+
+test('describe side and seconds', () => {
+  assert.equal(describe({ mode: 'daily', exercise: '옆차기', side: 'R', unit: 'reps', perSet: 30, sets: 3, days: 14 }), '옆차기 오른발 30회 × 3세트 · 매일 · 14일');
+  assert.equal(describe({ mode: 'daily', exercise: '플랭크', unit: 'sec', target: 120, days: 7 }), '플랭크 2분 · 매일 · 7일');
+});
+
+test('describe weight and done', () => {
+  assert.equal(describe({ mode: 'daily', exercise: '스쿼트', unit: 'kg', weight: 60, perSet: 10, sets: 5, days: 10 }), '스쿼트 60kg 10회 × 5세트 · 매일 · 10일');
+  assert.equal(describe({ mode: 'daily', exercise: 'Fran', unit: 'done', days: 5 }), 'Fran 완료 · 매일 · 5일');
+});
+
+test('dailyAmount', () => {
+  assert.equal(dailyAmount({ unit: 'reps', perSet: 50, sets: 3 }), 150);
+  assert.equal(dailyAmount({ unit: 'sec', target: 120 }), 120);
+  assert.equal(dailyAmount({ unit: 'done' }), 1);
+});

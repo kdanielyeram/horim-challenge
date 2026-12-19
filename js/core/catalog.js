@@ -1,0 +1,111 @@
+// 운동 메뉴와 챌린지 검증·설명.
+export const GRADES = ['중3', '고1', '고2', '고3', '성인', '사범'];
+export const CLASSES = ['입시반', '일반', '성인'];
+
+export const UNITS = {
+  reps: { label: '횟수 × 세트' },
+  sec: { label: '시간' },
+  km: { label: '거리(km)' },
+  kg: { label: '무게 × 횟수 × 세트' },
+  done: { label: '완료만 체크' },
+};
+
+export const CATALOG = [
+  {
+    id: 'tkd', label: '태권도', icon: '🥋',
+    groups: [
+      { id: 'kicks', label: '기본발차기', sided: true, units: ['reps'],
+        items: ['앞차기', '옆차기', '돌려차기', '내려차기', '뒤차기', '후려차기', '뒤후려차기', '턴차기', '나래차기'] },
+      { id: 'poomsae-geup', label: '품새 · 유급자', units: ['reps'],
+        items: ['태극 1장', '태극 2장', '태극 3장', '태극 4장', '태극 5장', '태극 6장', '태극 7장', '태극 8장'] },
+      { id: 'poomsae-dan', label: '품새 · 유단자', units: ['reps'],
+        items: ['고려', '금강', '태백', '평원', '십진', '지태', '천권', '한수', '일여'] },
+      { id: 'kyorugi', label: '겨루기 · 기타', units: ['reps', 'sec'],
+        items: ['스텝', '미트 연속차기', '쉐도우 겨루기'] },
+    ],
+  },
+  {
+    id: 'body', label: '맨몸운동', icon: '💪',
+    groups: [
+      { id: 'reps', label: '횟수', units: ['reps'],
+        items: ['푸시업', '버피', '스쿼트', '런지', '윗몸일으키기', '점프스쿼트', '마운틴클라이머'] },
+      { id: 'hold', label: '시간', units: ['sec'], items: ['플랭크', '월싯', '할로우홀드'] },
+    ],
+  },
+  {
+    id: 'gym', label: '헬스', icon: '🏋️',
+    groups: [
+      { id: 'lifts', label: '종목', units: ['kg', 'reps'],
+        items: ['스쿼트', '데드리프트', '벤치프레스', '오버헤드프레스', '풀업', '로우'] },
+    ],
+  },
+  {
+    id: 'wod', label: '프사오 · 와드 · 러닝', icon: '🔥',
+    groups: [
+      { id: 'wod', label: '와드·수업', units: ['done', 'sec'], items: ['F45 수업', '오늘의 와드'] },
+      { id: 'run', label: '러닝', units: ['km', 'sec'], items: ['러닝'] },
+    ],
+  },
+];
+
+export const SIDES = { L: '왼발', R: '오른발', both: '양발' };
+
+export function dailyAmount(ch) {
+  if (ch.unit === 'done') return 1;
+  if (ch.unit === 'reps' || ch.unit === 'kg') return (Number(ch.perSet) || 0) * (Number(ch.sets) || 1);
+  return Number(ch.target) || 0;
+}
+
+const pos = v => Number.isFinite(Number(v)) && Number(v) > 0;
+
+export function validateChallenge(c) {
+  if (!c.exercise || !String(c.exercise).trim()) return { ok: false, field: 'exercise', msg: '종목을 골라 주세요' };
+  if (!UNITS[c.unit]) return { ok: false, field: 'unit', msg: '세는 방식을 골라 주세요' };
+  if (c.mode !== 'daily' && c.mode !== 'total') return { ok: false, field: 'mode', msg: '기간 방식을 골라 주세요' };
+  if (c.mode === 'total') {
+    if (c.unit === 'done') return { ok: false, field: 'unit', msg: '누적형은 숫자로 세는 종목이어야 해요' };
+    if (!pos(c.target)) return { ok: false, field: 'target', msg: '목표 숫자를 적어 주세요' };
+    if (!c.endDate) return { ok: false, field: 'endDate', msg: '언제까지 할지 골라 주세요' };
+    return { ok: true };
+  }
+  if (c.unit === 'reps' || c.unit === 'kg') {
+    if (!pos(c.perSet)) return { ok: false, field: 'perSet', msg: '한 세트 횟수를 적어 주세요' };
+    if (!pos(c.sets)) return { ok: false, field: 'sets', msg: '세트 수를 적어 주세요' };
+    if (c.unit === 'kg' && !pos(c.weight)) return { ok: false, field: 'weight', msg: '무게를 적어 주세요' };
+  } else if (c.unit !== 'done' && !pos(c.target)) {
+    return { ok: false, field: 'target', msg: '목표를 적어 주세요' };
+  }
+  if (!pos(c.days)) return { ok: false, field: 'days', msg: '며칠 동안 할지 골라 주세요' };
+  return { ok: true };
+}
+
+export function fmtSec(s) {
+  s = Number(s);
+  if (s % 60 === 0) return `${s / 60}분`;
+  if (s > 60) return `${Math.floor(s / 60)}분 ${s % 60}초`;
+  return `${s}초`;
+}
+
+export function fmtAmount(unit, n) {
+  if (unit === 'sec') return fmtSec(n);
+  if (unit === 'km') return `${n}km`;
+  if (unit === 'done') return '완료';
+  return `${n}회`;
+}
+
+export function goalText(c) {
+  const name = c.side && SIDES[c.side] && c.side !== 'both' ? `${c.exercise} ${SIDES[c.side]}` : c.side === 'both' ? `${c.exercise} 양발` : c.exercise;
+  if (c.mode === 'total') return `${name} ${fmtAmount(c.unit, c.target)}`;
+  if (c.unit === 'reps') return `${name} ${c.perSet}회 × ${c.sets}세트`;
+  if (c.unit === 'kg') return `${name} ${c.weight}kg ${c.perSet}회 × ${c.sets}세트`;
+  return `${name} ${fmtAmount(c.unit, c.target)}`;
+}
+
+export function describe(c) {
+  if (c.mode === 'total') return `${goalText(c)} · ${c.days}일 안에`;
+  return `${goalText(c)} · 매일 · ${c.days}일`;
+}
+
+export function categoryOf(id) {
+  return CATALOG.find(c => c.id === id);
+}
