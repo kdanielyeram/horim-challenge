@@ -1,0 +1,255 @@
+// 홈: 공지 · 받은 챌린지 · 인사와 연속 기록 · 오늘의 챌린지 · 달력 · 순위
+import { api } from '../data/api.js';
+import { router } from '../ui/router.js';
+import { sheet, stamp, toast, countUp, stagger } from '../ui/motion.js';
+import { esc, on, avatar, emptyState } from '../ui/dom.js';
+import { todayKST, addDays, monthRange, weekRange, monthGrid, labelOf, timeKST } from '../core/dates.js';
+import { describe, goalText, dailyAmount, fmtAmount, CLASSES } from '../core/catalog.js';
+import { leaderboard, streakOf, activeDatesByMember, completedDates } from '../core/scoring.js';
+import { state } from '../state.js';
+import { bus, isActiveOn, doneOn, progressHTML, catIcon, openRecord, openInvite, segControl } from './shared.js';
+
+const PAW = '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="16" rx="5" ry="4.2"/><circle cx="6" cy="10.5" r="2.1"/><circle cx="18" cy="10.5" r="2.1"/><circle cx="9.3" cy="6.6" r="2"/><circle cx="14.7" cy="6.6" r="2"/></svg>';
+
+export function registerHome() {
+  router.register('home', {
+    render(el) {
+      let month = todayKST().slice(0, 7) + '-01';
+      let rankRange = 'week';
+      let rankCls = '';
+      let data = null;
+      let mine = [];
+      let lastPoints = new Map();
+
+      el.innerHTML = `
+        <header class="topbar"><div class="grow"><p class="small muted hello-date"></p><h1 class="hello-name"></h1></div>
+          <div class="topbar-right"><button class="icon-btn" data-act="notifs" aria-label="알림">🔔<span class="badge-dot hidden"></span></button></div></header>
+        <div class="banners"></div>
+        <section class="card ink streak-card"></section>
+        <div class="section-title"><h2>오늘의 챌린지</h2><button class="link" data-act="record">+ 기록하기</button></div>
+        <div class="hscroll today-list"></div>
+        <div class="section-title"><h2>호림 달력</h2><span class="small muted">날짜를 누르면 누가 했는지 보여요</span></div>
+        <section class="card cal-card">
+          <div class="cal-head"><button class="icon-btn" data-act="prev" aria-label="이전 달">‹</button><h2 class="cal-title"></h2><button class="icon-btn" data-act="next" aria-label="다음 달">›</button></div>
+          <div class="cal-grid"></div></section>
+        <div class="section-title"><h2>순위</h2><span class="small muted">꾸준할수록 올라가요</span></div>
+        <div class="seg" data-seg="range"><span class="seg-pill"></span><button data-v="day">오늘</button><button class="on" data-v="week">이번 주</button><button data-v="month">이번 달</button></div>
+        <div class="chips scroll" style="margin-top:10px">${['', ...CLASSES].map(c => `<button class="chip ${c === '' ? 'on' : ''}" data-cls="${c}">${c || '전체'}</button>`).join('')}</div>
+        <section class="rank-area"></section>`;
+
+      const $ = s => el.querySelector(s);
+
+      const paintHeader = async () => {
+        const t = todayKST();
+        $('.hello-date').textContent = `${labelOf(t).replace('오늘', '')}${t.replace(/-/g, '. ')}`.trim();
+        const nm = state.me.nickname;
+        $('.hello-name').textContent = `${nm}${/님$/.test(nm) ? '' : '님'}, 오늘도 한 판!`;
+        const ns = await api.notifs.list();
+        $('.badge-dot').classList.toggle('hidden', !ns.some(n => !n.read));
+      };
+
+      const paintBanners = async () => {
+        const [notices] = await Promise.all([api.notices.list()]);
+        const invites = mine.filter(x => x.part.status === 'invited');
+        const box = $('.banners');
+        box.innerHTML = `${notices[0] ? `<button class="banner notice press" data-act="notice"><span>📢</span><span class="grow">${esc(notices[0].text)}</span><span class="faint">›</span></button>` : ''}
+          ${invites.length ? `<button class="banner invite press" data-act="invites"><span>🥋</span><span class="grow"><b>${esc(invites[0].inviter?.nickname || '')}</b>님${invites.length > 1 ? ` 외 ${invites.length - 1}명이 건 챌린지` : '이 건 챌린지가'} 수락을 기다려요</span><span class="faint">›</span></button>` : ''}`;
+        box.onclick = e => {
+          const b = e.target.closest('[data-act]');
+          if (!b) return;
+          if (b.dataset.act === 'notice') {
+            const d = document.createElement('div');
+            d.innerHTML = notices.map(n => `<div class="list-item" style="align-items:flex-start"><span>📢</span><div><p>${esc(n.text)}</p><p class="tiny faint">${labelOf(n.createdAt.slice(0, 10))}</p></div></div>`).join('');
+            sheet({ title: '공지', content: d });
+          } else openInvite(invites[0], refresh);
+        };
+      };
+
+      const paintStreak = () => {
+        const t = todayKST();
+        const myDates = activeDatesByMember(data.challenges, data.parts.filter(p => p.memberId === state.me.id), data.entries).get(state.me.id) || [];
+        const st = streakOf(myDates, t);
+        const today = mine.filter(x => isActiveOn(x.part, x.ch, t));
+        const left = today.filter(x => !doneOn(x, t)).length;
+        const week = weekRange(t);
+        const days = Array.from({ length: 7 }, (_, i) => addDays(week.from, i));
+        const set = new Set(myDates);
+        $('.streak-card').innerHTML = `
+          <div class="grow"><p class="small muted">연속 기록</p>
+            <div class="row" style="align-items:baseline;gap:4px"><span class="streak-num">0</span><b>일</b></div>
+            <div class="paws" style="margin-top:8px">${days.map(d => PAW.replace('<svg', `<svg class="${set.has(d) ? 'on' : ''}" aria-label="${d}"`)).join('')}</div></div>
+          <div style="text-align:right"><p class="small muted">오늘 남은 챌린지</p><p style="font-size:28px;font-weight:900">${left}<span style="font-size:15px">개</span></p>
+            <p class="tiny muted">${st.doneToday ? '오늘 몫 완료 🐯' : st.current ? '오늘 하면 이어져요' : '오늘부터 시작!'}</p></div>`;
+        countUp($('.streak-num'), 0, st.current, 800);
+        stagger($('.streak-card').querySelectorAll('.paws svg'), { y: 6, step: 40 });
+      };
+
+      const paintToday = () => {
+        const t = todayKST();
+        const list = mine.filter(x => isActiveOn(x.part, x.ch, t));
+        const box = $('.today-list');
+        if (!list.length) {
+          const upcoming = mine.filter(x => x.part.status === 'active' && x.part.startDate > t);
+          box.innerHTML = `<div class="card today-card" style="width:100%;max-width:none"><p class="muted">${upcoming.length ? `내일부터 시작하는 챌린지가 ${upcoming.length}개 있어요.` : '오늘 진행 중인 챌린지가 없어요.'}</p>
+            <button class="btn primary small" data-act="new" style="align-self:flex-start">챌린지 만들기</button></div>`;
+          return;
+        }
+        list.sort((a, b) => doneOn(a, t) - doneOn(b, t));
+        box.innerHTML = list.map(x => {
+          const done = doneOn(x, t) && x.ch.mode === 'daily';
+          return `<article class="card today-card ${done ? 'is-done' : ''}" data-part="${x.part.id}">
+            <p class="cat">${catIcon(x.ch)} ${x.ch.mode === 'daily' ? '매일' : '누적'}${x.inviter ? ` · ${esc(x.inviter.nickname)}님이 건` : ''}</p>
+            <h3>${esc(goalText(x.ch))}</h3>
+            ${progressHTML(x)}
+            ${x.ch.mode === 'daily'
+              ? `<button class="btn ${done ? 'done' : 'primary'} small" data-act="check" ${done ? 'disabled' : ''}>${done ? '✓ 오늘 완료' : '완료했어요'}</button>`
+              : `<button class="btn primary small" data-act="add">+ 기록하기</button>`}</article>`;
+        }).join('');
+        stagger(box.children, { y: 0, step: 50 });
+      };
+
+      const paintCalendar = () => {
+        const { from, to } = monthRange(month);
+        const t = todayKST();
+        $('.cal-title').textContent = `${Number(month.slice(0, 4))}년 ${Number(month.slice(5, 7))}월`;
+        const perDay = new Map();
+        const chById = new Map(data.challenges.map(c => [c.id, c]));
+        const byPart = new Map();
+        data.entries.forEach(e => { if (!byPart.has(e.participationId)) byPart.set(e.participationId, []); byPart.get(e.participationId).push(e); });
+        for (const p of data.parts) {
+          const ch = chById.get(p.challengeId);
+          const es = byPart.get(p.id) || [];
+          const dates = ch.mode === 'daily' ? completedDates(ch, es) : [...new Set(es.map(e => e.date))];
+          for (const d of dates) { if (d < from || d > to) continue; if (!perDay.has(d)) perDay.set(d, new Set()); perDay.get(d).add(p.memberId); }
+        }
+        const cells = monthGrid(month);
+        $('.cal-grid').innerHTML = ['일', '월', '화', '수', '목', '금', '토'].map(d => `<div class="cal-dow">${d}</div>`).join('') +
+          cells.map((d, i) => {
+            if (!d) return '<div></div>';
+            const who = perDay.get(d);
+            const n = who ? who.size : 0;
+            const me = who?.has(state.me.id);
+            return `<button class="cal-day ${d === t ? 'today' : ''} ${d > t ? 'future' : ''} ${i % 7 === 0 ? 'sun' : ''} ${me ? 'mine' : ''}" data-day="${d}" aria-label="${d} ${n}명 완료">
+              <span class="n">${Number(d.slice(8))}</span>
+              <span class="cal-dots">${'<i></i>'.repeat(Math.min(3, n))}${n > 3 ? `<b>+${n - 3}</b>` : ''}</span></button>`;
+          }).join('');
+      };
+
+      const openDay = day => {
+        const chById = new Map(data.challenges.map(c => [c.id, c]));
+        const partById = new Map(data.parts.map(p => [p.id, p]));
+        const memById = new Map(data.members.map(m => [m.id, m]));
+        const groups = new Map();
+        for (const e of data.entries.filter(x => x.date === day)) {
+          const k = e.participationId;
+          if (!groups.has(k)) groups.set(k, []);
+          groups.get(k).push(e);
+        }
+        let filter = 'all';
+        const body = document.createElement('div');
+        const paint = () => {
+          const rows = [...groups.entries()].map(([pid, es]) => {
+            const p = partById.get(pid); const ch = chById.get(p.challengeId); const m = memById.get(p.memberId);
+            return { p, ch, m, es, amount: es.reduce((s, e) => s + Number(e.amount), 0), time: es.map(e => e.createdAt).sort()[0], late: es.some(e => e.late) };
+          }).filter(r => r.m && (filter === 'all' || (filter === 'cls' ? r.m.cls === state.me.cls : r.m.id === state.me.id)))
+            .sort((a, b) => (a.time < b.time ? -1 : 1));
+          body.querySelector('.day-list').innerHTML = rows.length ? rows.map(r => `
+            <div class="day-entry">${avatar(r.m.nickname, 38)}
+              <div class="grow"><div class="row"><b>${esc(r.m.nickname)}</b><span class="tag">${esc(r.m.cls)}</span>${r.late ? '<span class="late-tag">나중에 기록함</span>' : ''}</div>
+              <p class="small">${catIcon(r.ch)} ${esc(goalText(r.ch))}</p>
+              <p class="tiny muted">${r.ch.mode === 'daily' ? '하루 목표 완료' : `${fmtAmount(r.ch.unit, r.amount)} 기록`} · ${timeKST(r.time)}${r.es.find(e => e.memo) ? ` · “${esc(r.es.find(e => e.memo).memo)}”` : ''}</p></div></div>`).join('')
+            : `<p class="muted" style="padding:24px 0;text-align:center">이 날 기록이 아직 없어요.</p>`;
+          stagger(body.querySelectorAll('.day-entry'));
+        };
+        body.innerHTML = `<div class="seg" data-seg="f"><span class="seg-pill"></span><button class="on" data-v="all">전체</button><button data-v="cls">내 반</button><button data-v="me">나만</button></div><div class="day-list" style="margin-top:8px"></div>`;
+        sheet({ title: labelOf(day) + (labelOf(day).includes('/') ? '' : ` · ${Number(day.slice(5, 7))}/${Number(day.slice(8))}`), content: body });
+        segControl(body.querySelector('[data-seg=f]'), v => { filter = v; paint(); });
+        paint();
+      };
+
+      const paintRank = () => {
+        const t = todayKST();
+        const r = rankRange === 'day' ? { from: t, to: t } : rankRange === 'week' ? weekRange(t) : monthRange(t);
+        const rows = leaderboard(data.members, data.challenges, data.parts, data.entries, { ...r, cls: rankCls || undefined });
+        const memById = new Map(data.members.map(m => [m.id, m]));
+        const top = rows.slice(0, 3);
+        const myRow = rows.find(x => x.memberId === state.me.id);
+        const medal = ['🥇', '🥈', '🥉'];
+        const order = [1, 0, 2].filter(i => top[i]);
+        const area = $('.rank-area');
+        area.innerHTML = rows.length ? `
+          <div class="rank-top">${order.map(i => `<div class="podium p${i + 1}"><div class="medal">${medal[i]}</div>${avatar(memById.get(top[i].memberId)?.nickname, i === 0 ? 52 : 42)}
+            <p class="nm">${esc(memById.get(top[i].memberId)?.nickname)}</p><p class="pt"><span data-count="${top[i].points}">0</span>점</p></div>`).join('')}</div>
+          <div class="card flat" style="padding:4px 12px">${rows.slice(3, 20).map(x => `<div class="rank-row"><span class="rk">${x.rank}</span>${avatar(memById.get(x.memberId)?.nickname, 30)}<span>${esc(memById.get(x.memberId)?.nickname)}</span><span class="tag">${esc(memById.get(x.memberId)?.cls)}</span><span class="pt">${x.points}점</span></div>`).join('') || '<p class="small muted" style="padding:10px 0">4위부터는 여기에 보여요</p>'}</div>
+          ${myRow ? `<div class="rank-row rank-me"><span class="rk">${myRow.rank}</span>${avatar(state.me.nickname, 30)}<span>나</span><span class="muted small">${rankRange === 'day' ? '오늘' : rankRange === 'week' ? '이번 주' : '이번 달'}</span><span class="pt"><span data-count="${myRow.points}" data-me>0</span>점</span></div>` : ''}`
+          : emptyState('아직 순위가 없어요');
+        area.querySelectorAll('[data-count]').forEach(s => {
+          const k = s.hasAttribute('data-me') ? 'me' : s.closest('.podium')?.className;
+          const to = Number(s.dataset.count);
+          countUp(s, lastPoints.get(k) ?? 0, to, 700);
+          lastPoints.set(k, to);
+        });
+        stagger(area.querySelectorAll('.podium, .rank-row'), { step: 30 });
+      };
+
+      async function refresh() {
+        const t = todayKST();
+        const lo = monthRange(month).from < monthRange(t).from ? monthRange(month).from : monthRange(t).from;
+        const hi = monthRange(month).to > t ? monthRange(month).to : t;
+        [data, mine] = await Promise.all([api.entries.range({ from: lo, to: hi }), api.challenges.myParticipations()]);
+        paintHeader(); paintBanners(); paintStreak(); paintToday(); paintCalendar(); paintRank();
+      }
+
+      on(el, '[data-act]', 'click', async (e, b) => {
+        const act = b.dataset.act;
+        if (act === 'notifs') router.go('notifs');
+        else if (act === 'record') openRecord();
+        else if (act === 'new') router.go('challenge-new');
+        else if (act === 'prev' || act === 'next') {
+          const [y, m] = month.split('-').map(Number);
+          const d = new Date(Date.UTC(y, m - 1 + (act === 'next' ? 1 : -1), 1));
+          month = d.toISOString().slice(0, 10);
+          const g = $('.cal-grid');
+          g.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: `translateX(${act === 'next' ? -24 : 24}px)` }], { duration: 120 }).finished.then(async () => {
+            await refresh();
+            g.animate([{ opacity: 0, transform: `translateX(${act === 'next' ? 24 : -24}px)` }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.22,1,.36,1)' });
+          });
+        } else if (act === 'check') {
+          const card = b.closest('[data-part]');
+          const x = mine.find(m => m.part.id === card.dataset.part);
+          try {
+            b.disabled = true;
+            await api.entries.add({ partId: x.part.id, date: todayKST(), amount: dailyAmount(x.ch) });
+            b.classList.replace('primary', 'done');
+            b.textContent = '✓ 오늘 완료';
+            stamp(card);
+            setTimeout(refresh, 900);
+          } catch (err) { b.disabled = false; toast(err.message); }
+        } else if (act === 'add') {
+          openRecord({ partId: b.closest('[data-part]').dataset.part });
+        }
+      });
+      on(el, '[data-day]', 'click', (e, b) => openDay(b.dataset.day));
+      on(el, '[data-cls]', 'click', (e, b) => {
+        rankCls = b.dataset.cls;
+        el.querySelectorAll('[data-cls]').forEach(c => c.classList.toggle('on', c === b));
+        paintRank();
+      });
+      segControl($('[data-seg=range]'), v => { rankRange = v; paintRank(); });
+
+      // 달력 좌우로 밀어 달 이동
+      let sx = null;
+      $('.cal-grid').addEventListener('touchstart', e => { sx = e.touches[0].clientX; }, { passive: true });
+      $('.cal-grid').addEventListener('touchend', e => {
+        if (sx == null) return;
+        const dx = e.changedTouches[0].clientX - sx; sx = null;
+        if (Math.abs(dx) > 50) el.querySelector(`[data-act=${dx < 0 ? 'next' : 'prev'}]`).click();
+      });
+
+      const onChange = () => refresh();
+      bus.addEventListener('changed', onChange);
+      refresh();
+      return { refresh, cleanup: () => bus.removeEventListener('changed', onChange) };
+    },
+  });
+}

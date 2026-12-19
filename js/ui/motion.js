@@ -37,6 +37,8 @@ export const haptic = (ms = 12) => { try { navigator.vibrate?.(ms); } catch { /*
 // ── 오버레이 훅: router 가 등록해서 뒤로 가기와 연결한다.
 let hooks = { open() {}, closed() {} };
 export function setOverlayHooks(h) { hooks = h; }
+// 직접 만든 오버레이(사진 보기 등)도 뒤로 가기로 닫히게 등록.
+export const overlay = { open: (id, close) => hooks.open(id, close), closed: id => hooks.closed(id) };
 let seq = 0;
 
 function backdrop() {

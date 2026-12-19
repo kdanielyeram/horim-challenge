@@ -48,6 +48,7 @@ export function labelOf(key, now = new Date()) {
   const diff = daysBetween(key, todayKST(now));
   if (diff === 0) return '오늘';
   if (diff === 1) return '어제';
+  if (diff === -1) return '내일';
   const [, m, d] = key.split('-').map(Number);
   return `${m}/${d}(${WEEK[weekdayOf(key)]})`;
 }

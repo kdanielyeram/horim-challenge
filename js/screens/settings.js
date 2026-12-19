@@ -1,0 +1,190 @@
+// 설정 · 내 정보 · PIN 바꾸기 · 개인정보 안내 · 탈퇴 · 사범 관리
+import { api } from '../data/api.js';
+import { router } from '../ui/router.js';
+import { sheet, toast, confirm, stagger } from '../ui/motion.js';
+import { esc, on, avatar, header, emptyState } from '../ui/dom.js';
+import { GRADES, CLASSES } from '../core/catalog.js';
+import { relTime } from '../core/dates.js';
+import { state, refreshMe, isCoach } from '../state.js';
+import { changed, segControl } from './shared.js';
+import { enterApp } from './onboarding.js';
+
+function privacySheet() {
+  const d = document.createElement('div');
+  d.innerHTML = `<div class="stack small" style="gap:10px">
+    <p><b>받는 정보</b> · 닉네임, PIN(암호화), 학년, 반, 급·단, 내가 올린 기록·글·사진</p>
+    <p><b>받지 않는 정보</b> · 실명, 전화번호, 생년월일, 위치</p>
+    <p><b>쓰는 곳</b> · 호림태권도 수련생 확인, 챌린지 기록·달력·순위·커뮤니티 표시</p>
+    <p><b>보는 사람</b> · 사범님이 승인한 호림태권도 회원만</p>
+    <p><b>사진</b> · 올릴 때 위치 정보를 지우고 크기를 줄여 저장해요</p>
+    <p><b>참여 나이</b> · 현재는 중학교 3학년(만 14세 이상)부터</p>
+    <p><b>지우기</b> · 설정 › 탈퇴하면 기록·글·사진이 바로 모두 지워져요</p></div>`;
+  sheet({ title: '개인정보 안내', content: d });
+}
+
+export function registerSettings() {
+  router.register('settings', {
+    render(el) {
+      const paint = () => {
+        const me = state.me;
+        const theme = localStorage.getItem('horim:theme') || 'system';
+        el.innerHTML = `${header({ title: '설정' })}
+          <section class="card row" style="gap:14px">${avatar(me.nickname, 56)}<div class="grow"><h2>${esc(me.nickname)}</h2>
+            <p class="small muted">${esc(me.grade)} · ${esc(me.cls)}${me.rank ? ` · ${esc(me.rank)}` : ''}${me.role === 'coach' ? ' · <b style="color:var(--accent)">사범</b>' : ''}</p></div></section>
+          ${isCoach() ? '<div class="section-title"><h2>사범 관리</h2></div><div class="card flat" style="padding:0 14px"><button class="menu-item" data-go="admin">🛡 회원 · 공지 · 오늘 현황</button></div>' : ''}
+          <div class="section-title"><h2>내 계정</h2></div>
+          <div class="card flat" style="padding:0 14px">
+            <button class="menu-item" data-go="settings-profile">내 정보 고치기</button>
+            <button class="menu-item" data-go="settings-pin">PIN 바꾸기</button></div>
+          <div class="section-title"><h2>화면</h2></div>
+          <div class="seg" data-seg="theme"><span class="seg-pill"></span><button data-v="system" class="${theme === 'system' ? 'on' : ''}">기기 설정</button><button data-v="light" class="${theme === 'light' ? 'on' : ''}">밝게</button><button data-v="dark" class="${theme === 'dark' ? 'on' : ''}">어둡게</button></div>
+          <div class="section-title"><h2>정보</h2></div>
+          <div class="card flat" style="padding:0 14px">
+            <button class="menu-item" data-act="privacy">개인정보 안내</button>
+            <button class="menu-item" data-act="install">홈 화면에 앱으로 추가하는 법</button>
+            <button class="menu-item plain" data-act="logout">로그아웃</button>
+            <button class="menu-item plain danger" data-act="withdraw">탈퇴하기</button></div>
+          <p class="tiny faint" style="text-align:center;margin-top:18px">호림 챌린지 · 테스트판${api.mode === 'demo' ? ' · 데모 모드' : ''}</p>`;
+        segControl(el.querySelector('[data-seg=theme]'), v => {
+          localStorage.setItem('horim:theme', v);
+          if (v === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = v;
+        });
+      };
+      on(el, '[data-go]', 'click', (e, b) => router.go(b.dataset.go));
+      on(el, '[data-act]', 'click', async (e, b) => {
+        const a = b.dataset.act;
+        if (a === 'privacy') privacySheet();
+        if (a === 'install') {
+          const d = document.createElement('div');
+          d.innerHTML = `<div class="stack small" style="gap:12px"><div><b>아이폰</b><p class="muted">사파리로 열기 → 아래 공유 버튼 → '홈 화면에 추가'</p></div>
+            <div><b>갤럭시 · 안드로이드</b><p class="muted">크롬으로 열기 → 오른쪽 위 ⋮ → '홈 화면에 추가' 또는 '앱 설치'</p></div>
+            <p class="muted">카카오톡 안에서 바로 열면 설치가 안 돼요. 링크를 길게 눌러 사파리·크롬으로 열어 주세요.</p></div>`;
+          sheet({ title: '앱으로 추가하기', content: d });
+        }
+        if (a === 'logout' && await confirm({ title: '로그아웃할까요?', ok: '로그아웃' })) { await api.auth.logout(); await enterApp(); }
+        if (a === 'withdraw') {
+          if (!(await confirm({ title: '정말 탈퇴할까요?', body: '내 기록, 글, 사진, 댓글이 모두 바로 지워지고 되돌릴 수 없어요.', ok: '다음', danger: true }))) return;
+          if (!(await confirm({ title: '마지막 확인', body: `${esc(state.me.nickname)} 계정을 지울게요.`, ok: '탈퇴하기', danger: true }))) return;
+          try { await api.auth.withdraw(); toast('탈퇴했어요. 그동안 고마웠어요'); await enterApp(); } catch (er) { toast(er.message); }
+        }
+      });
+      paint();
+      return { refresh: paint };
+    },
+  });
+
+  router.register('settings-profile', {
+    tabbar: false,
+    render(el) {
+      const me = state.me;
+      const grades = me.role === 'coach' ? GRADES : GRADES.filter(g => g !== '사범');
+      el.innerHTML = `${header({ title: '내 정보 고치기', back: true })}
+        <form onsubmit="return false">
+          <label class="field"><span>닉네임</span><input class="input" name="nickname" maxlength="10" value="${esc(me.nickname)}"></label>
+          <div class="field"><span>학년</span><div class="chips">${grades.map(g => `<button type="button" class="chip ${g === me.grade ? 'on' : ''}" data-grade="${g}">${g}</button>`).join('')}</div></div>
+          <div class="field"><span>반</span><div class="chips">${CLASSES.map(c => `<button type="button" class="chip ${c === me.cls ? 'on' : ''}" data-cls="${c}">${c}</button>`).join('')}</div></div>
+          <label class="field"><span>급 · 단</span><input class="input" name="rank" maxlength="12" value="${esc(me.rank || '')}"></label>
+          <p class="err-text"></p>
+          <button class="btn primary block" data-act="save">저장</button></form>`;
+      let grade = me.grade, cls = me.cls;
+      el.querySelector('[data-act=back]').onclick = () => router.back();
+      el.querySelector('form').addEventListener('input', () => router.markDirty(true));
+      on(el, '[data-grade]', 'click', (e, b) => { grade = b.dataset.grade; el.querySelectorAll('[data-grade]').forEach(c => c.classList.toggle('on', c === b)); router.markDirty(true); });
+      on(el, '[data-cls]', 'click', (e, b) => { cls = b.dataset.cls; el.querySelectorAll('[data-cls]').forEach(c => c.classList.toggle('on', c === b)); router.markDirty(true); });
+      el.querySelector('[data-act=save]').onclick = async () => {
+        try {
+          await api.auth.updateProfile({ nickname: el.querySelector('[name=nickname]').value, grade, cls, rank: el.querySelector('[name=rank]').value });
+          await refreshMe();
+          router.markDirty(false);
+          toast('저장했어요');
+          changed();
+          router.back();
+        } catch (er) { el.querySelector('.err-text').textContent = er.message; }
+      };
+    },
+  });
+
+  router.register('settings-pin', {
+    tabbar: false,
+    render(el) {
+      el.innerHTML = `${header({ title: 'PIN 바꾸기', back: true })}
+        <label class="field"><span>지금 PIN</span><input class="input" name="old" type="password" inputmode="numeric" maxlength="4" autocomplete="current-password"></label>
+        <label class="field"><span>새 PIN (숫자 4자리)</span><input class="input" name="new1" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password"></label>
+        <label class="field"><span>새 PIN 한 번 더</span><input class="input" name="new2" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password"></label>
+        <p class="err-text"></p><button class="btn primary block" data-act="save">바꾸기</button>`;
+      const v = n => el.querySelector(`[name=${n}]`).value;
+      el.querySelector('[data-act=back]').onclick = () => router.back();
+      el.addEventListener('input', () => router.markDirty(true));
+      el.querySelector('[data-act=save]').onclick = async () => {
+        const err = el.querySelector('.err-text');
+        if (v('new1') !== v('new2')) return (err.textContent = '새 PIN이 서로 달라요');
+        try { await api.auth.changePin(v('old'), v('new1')); router.markDirty(false); toast('PIN을 바꿨어요'); router.back(); } catch (er) { err.textContent = er.message; }
+      };
+    },
+  });
+
+  router.register('admin', {
+    tabbar: false,
+    render(el) {
+      const paint = async () => {
+        const [pending, all, status, code, notices, reports] = await Promise.all([
+          api.members.list({ status: 'pending' }), api.members.list({ status: 'approved' }), api.admin.todayStatus(),
+          api.admin.getJoinCode(), api.notices.list(), api.admin.reports(),
+        ]);
+        const done = status.filter(s => s.done).length;
+        el.innerHTML = `${header({ title: '사범 관리', back: true })}
+          <div class="section-title" style="margin-top:4px"><h2>가입 승인 대기 ${pending.length ? `<span class="tag red">${pending.length}</span>` : ''}</h2></div>
+          <div class="card flat" style="padding:4px 14px">${pending.length ? pending.map(m => `<div class="list-item">${avatar(m.nickname, 36)}<div class="grow"><b>${esc(m.nickname)}</b>
+            <p class="tiny muted">${esc(m.grade)} · ${esc(m.cls)}${m.rank ? ` · ${esc(m.rank)}` : ''} · ${relTime(m.createdAt)} 신청</p></div>
+            <button class="btn ghost small" data-no="${m.id}">거절</button><button class="btn primary small" data-ok="${m.id}">승인</button></div>`).join('') : '<p class="small muted" style="padding:12px 0">대기 중인 신청이 없어요.</p>'}</div>
+          <div class="section-title"><h2>오늘 현황</h2><span class="small muted">${done} / ${status.length}명 기록</span></div>
+          <div class="status-grid">${status.map(s => `<div class="status-cell ${s.done ? 'ok' : ''}">${esc(s.member.nickname)}<br><span class="tiny">${s.done ? '했어요 ✓' : s.active ? '아직' : '챌린지 없음'}</span></div>`).join('')}</div>
+          <div class="section-title"><h2>챌린지 · 공지</h2></div>
+          <div class="card flat" style="padding:0 14px">
+            <button class="menu-item" data-act="class">🥋 반 전체에 챌린지 걸기</button>
+            <button class="menu-item" data-act="notice">📢 공지 올리기</button></div>
+          ${notices.length ? `<div class="card flat" style="padding:4px 14px;margin-top:8px">${notices.map(n => `<div class="list-item"><span class="grow small">${esc(n.text)}</span><button class="btn ghost small" data-rmn="${n.id}">내리기</button></div>`).join('')}</div>` : ''}
+          ${reports.length ? `<div class="section-title"><h2>신고된 글 <span class="tag red">${reports.length}</span></h2></div><div class="card flat" style="padding:4px 14px">${reports.map(r => `<div class="list-item"><span class="grow small">${esc(r.post.text || '(사진 글)')}</span><button class="btn ghost small" data-view="${r.post.id}">보기</button><button class="btn danger small" data-hide="${r.post.id}">숨기기</button></div>`).join('')}</div>` : ''}
+          <div class="section-title"><h2>회원 (${all.length}명)</h2></div>
+          <div class="card flat" style="padding:4px 14px">${all.map(m => `<div class="list-item">${avatar(m.nickname, 32)}<div class="grow"><b>${esc(m.nickname)}</b> ${m.role === 'coach' ? '<span class="tag navy">사범</span>' : ''}<p class="tiny muted">${esc(m.grade)} · ${esc(m.cls)}</p></div>
+            ${m.id !== state.me.id ? `<button class="btn ghost small" data-pin="${m.id}" data-name="${esc(m.nickname)}">PIN 초기화</button><button class="icon-btn" data-out="${m.id}" data-name="${esc(m.nickname)}" aria-label="내보내기" style="font-size:15px">✕</button>` : ''}</div>`).join('')}</div>
+          <div class="section-title"><h2>가입 코드</h2></div>
+          <div class="card flat row"><b class="grow" style="font-size:20px;letter-spacing:.1em">${esc(code)}</b><button class="btn ghost small" data-act="code">바꾸기</button></div>
+          <p class="tiny faint" style="margin:8px 2px">코드를 바꿔도 이미 가입한 회원은 그대로예요.</p>`;
+        el.querySelector('[data-act=back]').onclick = () => router.back();
+        stagger(el.querySelectorAll('.card, .status-grid'), { step: 30 });
+      };
+      const ask = (title, ph, { type = 'text', max = 300, area = false } = {}) => new Promise(res => {
+        const d = document.createElement('div');
+        d.innerHTML = `${area ? `<textarea class="input" maxlength="${max}" placeholder="${ph}"></textarea>` : `<input class="input" type="${type}" maxlength="${max}" placeholder="${ph}" ${type === 'tel' ? 'inputmode="numeric"' : ''}>`}<div style="height:12px"></div><button class="btn primary block">확인</button>`;
+        let val = null;
+        const s = sheet({ title, content: d, onClose: () => res(val) });
+        d.querySelector('button').onclick = () => { val = d.querySelector('.input').value.trim(); s.close(); };
+        setTimeout(() => d.querySelector('.input').focus(), 300);
+      });
+      on(el, '[data-ok]', 'click', async (e, b) => { await api.admin.approve(b.dataset.ok, true); toast('승인했어요'); changed(); paint(); });
+      on(el, '[data-no]', 'click', async (e, b) => { if (await confirm({ title: '가입 신청을 거절할까요?', body: '신청 정보가 지워져요.', ok: '거절', danger: true })) { await api.admin.approve(b.dataset.no, false); paint(); } });
+      on(el, '[data-pin]', 'click', async (e, b) => {
+        const pin = String(Math.floor(1000 + Math.random() * 9000));
+        if (!(await confirm({ title: `${b.dataset.name}님 PIN 초기화`, body: `새 PIN은 ${pin} 이에요. 본인에게 알려주고, 설정에서 바꾸도록 안내해 주세요.`, ok: '초기화' }))) return;
+        await api.admin.resetPin(b.dataset.pin, pin);
+        toast(`새 PIN ${pin}`);
+      });
+      on(el, '[data-out]', 'click', async (e, b) => {
+        if (!(await confirm({ title: `${b.dataset.name}님을 내보낼까요?`, body: '이 회원의 기록·글·사진이 모두 지워져요.', ok: '내보내기', danger: true }))) return;
+        await api.admin.removeMember(b.dataset.out); changed(); paint();
+      });
+      on(el, '[data-rmn]', 'click', async (e, b) => { await api.notices.remove(b.dataset.rmn); changed(); paint(); });
+      on(el, '[data-hide]', 'click', async (e, b) => { await api.admin.hidePost(b.dataset.hide); toast('숨겼어요'); changed(); paint(); });
+      on(el, '[data-view]', 'click', (e, b) => router.go('post', { id: b.dataset.view }));
+      on(el, '[data-act]', 'click', async (e, b) => {
+        const a = b.dataset.act;
+        if (a === 'class') router.go('challenge-new', { classMode: true });
+        if (a === 'notice') { const t = await ask('공지 올리기', '홈 맨 위에 보여요', { area: true }); if (t) { await api.notices.create(t); toast('공지를 올렸어요'); changed(); paint(); } }
+        if (a === 'code') { const c = await ask('새 가입 코드', '4~12자', { max: 12 }); if (c) { try { await api.admin.setJoinCode(c); toast('가입 코드를 바꿨어요'); paint(); } catch (er) { toast(er.message); } } }
+      });
+      paint();
+      return { refresh: paint };
+    },
+  });
+}

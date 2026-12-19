@@ -1,6 +1,7 @@
 /* ── 상단 바 */
-.topbar { display: flex; align-items: center; gap: 6px; min-height: 48px; margin: 0 0 12px; position: sticky; top: calc(-1 * (var(--safe-t) + 12px)); z-index: 5; background: linear-gradient(var(--bg) 70%, transparent); padding-top: 4px; }
+.topbar { display: flex; align-items: center; gap: 6px; min-height: 48px; margin: 0 0 12px; position: relative; top: calc(-1 * (var(--safe-t) + 12px)); z-index: 5; background: linear-gradient(var(--bg) 70%, transparent); padding-top: 4px; }
 .topbar-title { font-size: 22px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topbar.with-back { position: sticky; }
 .topbar.with-back .topbar-title { font-size: 18px; }
 .topbar-right { display: flex; gap: 4px; align-items: center; }
 .icon-btn { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; font-size: 22px; color: var(--text); position: relative; transition: background .15s; }
@@ -65,7 +66,7 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 .avatar { width: var(--s); height: var(--s); border-radius: 50%; flex: none; display: inline-grid; place-items: center; font-weight: 800; font-size: calc(var(--s) * .42); color: #fff; background: linear-gradient(140deg, hsl(var(--h) 55% 52%), hsl(var(--h) 60% 38%)); }
 
 .progress { height: 8px; border-radius: 99px; background: var(--surface-2); overflow: hidden; }
-.progress > i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--navy), var(--navy-2)); transform-origin: left; transition: width .6s var(--ease-out); }
+.progress > i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--accent), color-mix(in srgb, var(--accent) 70%, #fff)); transform-origin: left; transition: width .6s var(--ease-out); }
 .progress.red > i { background: linear-gradient(90deg, var(--crimson), var(--crimson-2)); }
 
 .tag { display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px; border-radius: 8px; font-size: 11.5px; font-weight: 700; background: var(--surface-2); color: var(--text-2); }
@@ -158,13 +159,13 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 :root[data-theme="dark"] .cal-day.today .n { background: var(--text); color: var(--bg); }
 .cal-day.future .n { color: var(--text-3); }
 .cal-dots { display: flex; gap: 2px; align-items: center; height: 8px; }
-.cal-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--navy); }
+.cal-dots i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .cal-dots i:nth-child(2) { background: var(--crimson); }
 .cal-dots i:nth-child(3) { background: #C98A1B; }
 .cal-dots b { font-size: 9px; color: var(--text-3); font-weight: 700; }
-.cal-day.mine { background: color-mix(in srgb, var(--navy) 12%, transparent); }
-.cal-day.mine.late { background: transparent; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--navy) 50%, transparent); }
-.cal-day.mine-full { background: var(--navy); }
+.cal-day.mine { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.cal-day.mine.late { background: transparent; box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--accent) 70%, transparent); }
+.cal-day.mine-full { background: var(--accent); }
 .cal-day.mine-full .n { color: #fff; }
 
 .rank-top { display: grid; grid-template-columns: 1fr 1.15fr 1fr; gap: 8px; align-items: end; margin: 14px 0 6px; }
@@ -198,7 +199,7 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 .pick .ic { font-size: 26px; }
 .pick.on { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 16%, transparent); }
 .pick:active { transform: scale(.97); }
-.wizard-foot { position: sticky; bottom: calc(var(--safe-b) + 4px); padding-top: 14px; background: linear-gradient(transparent, var(--bg) 30%); }
+.wizard-foot { position: sticky; bottom: calc(-1 * (var(--safe-b) + 24px)); margin: 0 -18px calc(-1 * (var(--safe-b) + 24px)); padding: 18px 18px calc(var(--safe-b) + 16px); background: linear-gradient(transparent, var(--bg) 28%); z-index: 4; }
 .stepper { display: flex; gap: 4px; margin-bottom: 10px; }
 .stepper i { flex: 1; height: 4px; border-radius: 2px; background: var(--surface-2); transition: background .3s; }
 .stepper i.on { background: var(--accent); }
@@ -263,3 +264,4 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 .status-cell.ok { background: color-mix(in srgb, #2F8F5B 16%, var(--surface)); color: #2F8F5B; }
 
 @keyframes shake { 0%,100% { transform: translateX(0); } 20% { transform: translateX(-7px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(2px); } }
+.hscroll, .proof-strip, .chips.scroll { scroll-padding-inline: 18px; }

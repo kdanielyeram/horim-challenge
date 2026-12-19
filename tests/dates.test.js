@@ -60,3 +60,8 @@ test('daysBetween', () => {
 test('record uses fresh date', () => {
   assert.notEqual(todayKST(at('2026-12-20T14:59:59Z')), todayKST(at('2026-12-20T15:00:01Z')));
 });
+
+test('labelOf says 내일 for tomorrow', async () => {
+  const { labelOf } = await import('../js/core/dates.js');
+  assert.equal(labelOf('2026-12-21', at('2026-12-20T03:00:00Z')), '내일');
+});
