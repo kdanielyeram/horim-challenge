@@ -112,7 +112,7 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 /* ── 첫 화면 · 가입 */
 .splash { position: absolute; inset: 0; display: grid; place-items: center; background: #fff; z-index: 100; }
 .splash img { width: 78%; max-width: 360px; }
-.onb { display: flex; flex-direction: column; min-height: 100%; }
+.onb { display: flex; flex-direction: column; flex: 1 0 auto; }
 .onb-logo { width: 220px; margin: 16px auto 8px; }
 :root[data-theme="dark"] .onb-logo, .dark-logo-invert { filter: invert(1) hue-rotate(180deg); }
 .onb h1 { font-size: 26px; margin: 10px 0 6px; }

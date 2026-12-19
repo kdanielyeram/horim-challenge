@@ -1,0 +1,246 @@
+// 첫 화면 · 가입(코드 → 안내 동의 → 프로필 → PIN) · 로그인 · 승인 대기
+import { api } from '../data/api.js';
+import { router } from '../ui/router.js';
+import { header, esc, on } from '../ui/dom.js';
+import { toast, haptic, spring } from '../ui/motion.js';
+import { GRADES, CLASSES } from '../core/catalog.js';
+import { state, refreshMe } from '../state.js';
+
+const join = { code: '', nickname: '', grade: '', cls: '', rank: '' };
+
+export const rootFor = me => (!me ? 'welcome' : me.status !== 'approved' ? 'pending' : 'home');
+
+export async function enterApp() {
+  const me = await refreshMe();
+  return router.reset(rootFor(me));
+}
+
+// 숫자 4자리 키패드. onDone(pin) 이 false/에러면 흔들고 비운다.
+function keypad(host, { onDone }) {
+  host.innerHTML = `<div class="pin-dots">${'<i></i>'.repeat(4)}</div>
+    <div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => `<button data-k="${n}">${n}</button>`).join('')}
+    <button class="fn" data-k="clear">전체 지움</button><button data-k="0">0</button><button class="fn" data-k="del" aria-label="지우기">⌫</button></div>`;
+  let pin = '';
+  let lock = false;
+  const dots = host.querySelector('.pin-dots');
+  const paint = () => dots.querySelectorAll('i').forEach((d, i) => d.classList.toggle('on', i < pin.length));
+  const shake = () => { dots.classList.remove('err'); void dots.offsetWidth; dots.classList.add('err'); haptic(40); };
+  on(host, '[data-k]', 'click', async (e, b) => {
+    if (lock) return;
+    const k = b.dataset.k;
+    if (k === 'del') pin = pin.slice(0, -1);
+    else if (k === 'clear') pin = '';
+    else if (pin.length < 4) { pin += k; haptic(6); }
+    paint();
+    if (pin.length === 4) {
+      lock = true;
+      const ok = await Promise.resolve(onDone(pin)).catch(() => false);
+      if (ok === false) { shake(); pin = ''; setTimeout(paint, 250); }
+      lock = false;
+    }
+  });
+  return { reset() { pin = ''; paint(); } };
+}
+
+function chips(name, list, value) {
+  return `<div class="chips" data-name="${name}">${list.map(v => `<button type="button" class="chip ${v === value ? 'on' : ''}" data-v="${esc(v)}">${esc(v)}</button>`).join('')}</div>`;
+}
+function bindChips(root, onPick) {
+  on(root, '.chips[data-name] .chip', 'click', (e, b) => {
+    const box = b.parentElement;
+    box.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c === b));
+    spring(b, {}, { transform: t => `scale(${0.92 + 0.08 * t})` }, { stiffness: 600, damping: 22 });
+    onPick(box.dataset.name, b.dataset.v);
+  });
+}
+
+export function registerOnboarding() {
+  router.register('welcome', {
+    tabbar: false,
+    render(el) {
+      el.innerHTML = `<div class="onb">
+        <div class="grow-space"></div>
+        <img src="assets/logo-color.png" alt="호림태권도" class="onb-logo" style="width:78%;max-width:340px">
+        <h1 style="text-align:center">호림 챌린지</h1>
+        <p class="muted" style="text-align:center">오늘 한 만큼, 함께 쌓여요.<br>호림 수련생만의 매일 챌린지</p>
+        <div class="grow-space"></div>
+        <div class="stack onb-foot" style="gap:10px">
+          <button class="btn primary block" data-go="join-code">처음이에요 · 가입하기</button>
+          <button class="btn ghost block" data-go="login">이미 가입했어요 · 로그인</button>
+          ${api.mode === 'demo' ? '<p class="tiny faint" style="text-align:center">데모 모드 가입 코드는 0000 이에요. 처음 가입한 사람이 사범(관리자)이 돼요.</p>' : ''}
+        </div></div>`;
+      on(el, '[data-go]', 'click', (e, b) => router.go(b.dataset.go));
+    },
+  });
+
+  router.register('join-code', {
+    tabbar: false,
+    render(el) {
+      el.innerHTML = `${header({ title: '', back: true })}
+        <div class="onb"><h1>가입 코드를 알려 주세요</h1>
+        <p class="muted">도장에서 받은 코드를 입력해야 가입할 수 있어요.</p>
+        <label class="field" style="margin-top:22px"><span>가입 코드</span>
+        <input class="input" name="code" autocomplete="off" inputmode="text" value="${esc(join.code)}" placeholder="예: 0000"></label>
+        <p class="err-text"></p><div class="grow-space"></div>
+        <button class="btn primary block" data-act="next">다음</button></div>`;
+      const input = el.querySelector('input');
+      const err = el.querySelector('.err-text');
+      el.querySelector('[data-act=back]').onclick = () => router.back();
+      el.querySelector('[data-act=next]').onclick = async () => {
+        if (!(await api.auth.checkJoinCode(input.value))) {
+          err.textContent = '가입 코드가 맞지 않아요. 도장에 다시 확인해 주세요.';
+          input.classList.remove('err'); void input.offsetWidth; input.classList.add('err');
+          return;
+        }
+        join.code = input.value.trim();
+        router.go('join-consent');
+      };
+      setTimeout(() => input.focus(), 350);
+    },
+  });
+
+  router.register('join-consent', {
+    tabbar: false,
+    render(el) {
+      el.innerHTML = `${header({ title: '', back: true })}
+        <div class="onb"><h1>이런 정보만 받아요</h1>
+        <p class="muted">호림태권도 수련생인지 확인하고 챌린지 기록을 보여주는 데만 써요.</p>
+        <ul class="consent-list card flat" style="padding:16px">
+          <li><b>닉네임</b><span class="muted">친구들이 알아볼 이름 (실명 아니어도 돼요)</span></li>
+          <li><b>PIN 4자리</b><span class="muted">내 기록을 지키는 비밀번호 (암호화해서 보관)</span></li>
+          <li><b>학년 · 반</b><span class="muted">중3부터 참여 가능, 순위를 반별로 보여줘요</span></li>
+          <li><b>급 · 단</b><span class="muted">품새 챌린지 추천용 (선택)</span></li>
+          <li><b>올린 글 · 사진</b><span class="muted">우리 도장 승인 회원에게만 보여요</span></li>
+        </ul>
+        <p class="small muted">실명, 전화번호, 생년월일은 받지 않아요. 설정에서 탈퇴하면 기록·글·사진이 모두 바로 지워져요.</p>
+        <div class="grow-space"></div>
+        <label class="check"><input type="checkbox"> 위 내용을 읽고 동의해요</label>
+        <div style="height:10px"></div>
+        <button class="btn primary block" data-act="next" disabled>다음</button></div>`;
+      const cb = el.querySelector('input[type=checkbox]');
+      const next = el.querySelector('[data-act=next]');
+      cb.onchange = () => { next.disabled = !cb.checked; };
+      el.querySelector('[data-act=back]').onclick = () => router.back();
+      next.onclick = () => router.go('join-profile');
+    },
+  });
+
+  router.register('join-profile', {
+    tabbar: false,
+    render(el) {
+      el.innerHTML = `${header({ title: '', back: true })}
+        <div class="onb"><h1>나를 소개해 주세요</h1>
+        <label class="field" style="margin-top:18px"><span>닉네임 (2~10자)</span>
+          <input class="input" name="nickname" maxlength="10" value="${esc(join.nickname)}" placeholder="친구들이 알아볼 이름"></label>
+        <div class="field"><span>학년</span>${chips('grade', GRADES, join.grade)}
+          <p class="tiny faint">현재는 중학교 3학년부터 참여할 수 있어요.</p></div>
+        <div class="field"><span>반</span>${chips('cls', CLASSES, join.cls)}</div>
+        <label class="field"><span>급 · 단 (선택)</span>
+          <input class="input" name="rank" maxlength="12" value="${esc(join.rank)}" placeholder="예: 파란띠, 2품, 3단"></label>
+        <p class="err-text"></p><div class="grow-space"></div>
+        <button class="btn primary block" data-act="next">다음</button></div>`;
+      const err = el.querySelector('.err-text');
+      bindChips(el, (name, v) => { join[name] = v; if (name === 'grade' && v === '사범') { join.cls = '성인'; el.querySelectorAll('[data-name=cls] .chip').forEach(c => c.classList.toggle('on', c.dataset.v === '성인')); } });
+      el.querySelector('[data-act=back]').onclick = () => router.back();
+      el.querySelector('[data-act=next]').onclick = () => {
+        join.nickname = el.querySelector('[name=nickname]').value.trim();
+        join.rank = el.querySelector('[name=rank]').value.trim();
+        if (join.nickname.length < 2) return (err.textContent = '닉네임을 2자 이상 적어 주세요');
+        if (!join.grade) return (err.textContent = '학년을 골라 주세요');
+        if (!join.cls) return (err.textContent = '반을 골라 주세요');
+        err.textContent = '';
+        router.go('join-pin');
+      };
+    },
+  });
+
+  router.register('join-pin', {
+    tabbar: false,
+    render(el) {
+      el.innerHTML = `${header({ title: '', back: true })}
+        <div class="onb"><h1 class="pin-title">PIN 4자리를 정해 주세요</h1>
+        <p class="muted pin-sub">로그인할 때 쓰는 비밀번호예요.</p><div class="pad"></div><p class="err-text" style="text-align:center"></p></div>`;
+      el.querySelector('[data-act=back]').onclick = () => router.back();
+      let first = null;
+      const title = el.querySelector('.pin-title');
+      const sub = el.querySelector('.pin-sub');
+      const err = el.querySelector('.err-text');
+      const pad = keypad(el.querySelector('.pad'), {
+        async onDone(pin) {
+          if (!first) {
+            first = pin;
+            title.textContent = '한 번 더 입력해 주세요';
+            sub.textContent = '방금 정한 PIN을 똑같이 눌러 주세요.';
+            setTimeout(() => pad.reset(), 180);
+            return true;
+          }
+          if (pin !== first) {
+            err.textContent = 'PIN이 서로 달라요. 처음부터 다시 정해 주세요.';
+            first = null;
+            title.textContent = 'PIN 4자리를 정해 주세요';
+            sub.textContent = '로그인할 때 쓰는 비밀번호예요.';
+            return false;
+          }
+          try {
+            await api.auth.register({ joinCode: join.code, nickname: join.nickname, pin, grade: join.grade, cls: join.cls, rank: join.rank });
+            Object.assign(join, { code: '', nickname: '', grade: '', cls: '', rank: '' });
+            await enterApp();
+            toast(state.me?.status === 'approved' ? '환영해요! 첫 회원이라 사범(관리자)으로 시작해요' : '가입 신청 완료!');
+            return true;
+          } catch (e) {
+            err.textContent = e.message;
+            first = null;
+            title.textContent = 'PIN 4자리를 정해 주세요';
+            return false;
+          }
+        },
+      });
+    },
+  });
+
+  router.register('login', {
+    tabbar: false,
+    render(el) {
+      el.innerHTML = `${header({ title: '', back: true })}
+        <div class="onb"><h1>다시 만나서 반가워요</h1>
+        <label class="field" style="margin-top:18px"><span>닉네임</span>
+          <input class="input" name="nickname" maxlength="10" autocomplete="username"></label>
+        <p class="small muted" style="text-align:center;margin-top:6px">PIN 4자리</p>
+        <div class="pad"></div><p class="err-text" style="text-align:center"></p>
+        <p class="tiny faint" style="text-align:center">PIN을 잊었다면 사범님께 말해 주세요. 바로 초기화해 드려요.</p></div>`;
+      el.querySelector('[data-act=back]').onclick = () => router.back();
+      const nick = el.querySelector('[name=nickname]');
+      const err = el.querySelector('.err-text');
+      keypad(el.querySelector('.pad'), {
+        async onDone(pin) {
+          if (!nick.value.trim()) { err.textContent = '닉네임을 먼저 적어 주세요'; return false; }
+          try {
+            await api.auth.login({ nickname: nick.value, pin });
+            await enterApp();
+            return true;
+          } catch (e) { err.textContent = e.message; return false; }
+        },
+      });
+      setTimeout(() => nick.focus(), 350);
+    },
+  });
+
+  router.register('pending', {
+    tabbar: false,
+    render(el) {
+      el.innerHTML = `<div class="onb" style="text-align:center">
+        <div class="grow-space"></div>
+        <img src="assets/logo-black.png" alt="" class="onb-logo dark-logo-invert" style="opacity:.85">
+        <h1>사범님 승인을 기다리고 있어요</h1>
+        <p class="muted">${esc(state.me?.nickname || '')}님, 가입 신청이 들어갔어요.<br>도장에서 사범님이 확인하면 바로 시작할 수 있어요.</p>
+        <div class="grow-space"></div>
+        <div class="stack" style="gap:10px"><button class="btn primary block" data-act="re">승인됐는지 확인하기</button>
+        <button class="btn ghost block" data-act="out">다른 닉네임으로 로그인</button></div></div>`;
+      el.querySelector('[data-act=re]').onclick = async () => {
+        const me = await refreshMe();
+        if (me?.status === 'approved') { await enterApp(); toast('승인됐어요! 환영해요 🐯'); } else toast('아직 승인 전이에요');
+      };
+      el.querySelector('[data-act=out]').onclick = async () => { await api.auth.logout(); await enterApp(); };
+    },
+  });
+}

@@ -81,6 +81,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
   const api = {
     mode: 'demo',
     auth: {
+      async checkJoinCode(code) { return String(code).trim() === load().settings.joinCode; },
       async register({ joinCode, nickname, pin, grade, cls, rank }) {
         const db = load();
         if (String(joinCode).trim() !== db.settings.joinCode) fail('가입 코드가 맞지 않아요');

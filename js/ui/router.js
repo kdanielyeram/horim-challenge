@@ -4,7 +4,7 @@ import { setOverlayHooks, confirm, toast, reduced } from './motion.js';
 
 const TABS = ['home', 'challenge', 'community', 'record', 'settings'];
 const defs = new Map();
-const nav = createNav();
+let nav = createNav();
 const overlayClosers = new Map();   // id → close(fromBack)
 let root, tabbar;
 let layers = [];                    // [{id, el, inst}] — 0번은 탭 루트
@@ -16,7 +16,7 @@ const listeners = new Set();
 
 export const router = {
   register(id, def) { defs.set(id, def); },
-  start(tab = 'home') {
+  start(rootId = 'home') {
     root = document.getElementById('screen-root');
     tabbar = document.getElementById('tabbar');
     tabbar.addEventListener('click', e => {
@@ -35,7 +35,8 @@ export const router = {
       if (!guardActivated) pushGuard(true);
     }, { capture: true });
     setupEdgeSwipe();
-    renderTab(tab, 'none');
+    nav = createNav({ home: rootId });
+    renderTab(rootId, 'none');
   },
   tab(t) {
     if (!TABS.includes(t)) return;
@@ -55,7 +56,8 @@ export const router = {
   refresh() { layers.forEach(l => l.inst?.refresh?.()); },
   current: () => nav.state(),
   onChange(f) { listeners.add(f); return () => listeners.delete(f); },
-  replaceRoot(tab) { closeAllOverlays(); nav.switchTab(tab); return queue(() => renderTab(tab, 'none')); },
+  // 로그인 전/후처럼 뿌리 화면 자체가 바뀔 때. home 이 뒤로 가기의 마지막 화면이 된다.
+  reset(rootId, mode = 'fade') { closeAllOverlays(); nav = createNav({ home: rootId }); return queue(() => renderTab(rootId, mode)); },
 };
 
 function queue(fn) { busy = busy.then(fn).catch(e => console.error(e)); return busy; }

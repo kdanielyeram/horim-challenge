@@ -53,4 +53,5 @@ h3 { font-size: 15px; font-weight: 700; }
   padding: calc(var(--safe-t) + 12px) 18px calc(var(--tabbar-h) + var(--safe-b) + 24px);
   background: var(--bg);
 }
-.screen.no-tabbar { padding-bottom: calc(var(--safe-b) + 24px); }
+.screen.no-tabbar { padding-bottom: calc(var(--safe-b) + 24px); display: flex; flex-direction: column; }
+.screen.no-tabbar > * { flex-shrink: 0; }
