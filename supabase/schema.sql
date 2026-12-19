@@ -137,20 +137,20 @@ create index if not exists auth_fails_idx on auth_fails (kind, key, at);
 create or replace function kst_today() returns date language sql stable as
 $$ select (now() at time zone 'Asia/Seoul')::date $$;
 
-create or replace function current_member_id() returns uuid language sql stable security definer set search_path = public as
+create or replace function current_member_id() returns uuid language sql stable security definer set search_path = public, extensions as
 $$ select member_id from devices where auth_uid = auth.uid() $$;
 
-create or replace function is_approved() returns boolean language sql stable security definer set search_path = public as
+create or replace function is_approved() returns boolean language sql stable security definer set search_path = public, extensions as
 $$ select exists (select 1 from members where id = current_member_id() and status = 'approved') $$;
 
-create or replace function is_coach() returns boolean language sql stable security definer set search_path = public as
+create or replace function is_coach() returns boolean language sql stable security definer set search_path = public, extensions as
 $$ select exists (select 1 from members where id = current_member_id() and status = 'approved' and role = 'coach') $$;
 
 create or replace function member_json(m members) returns jsonb language sql immutable as
 $$ select jsonb_build_object('id', m.id, 'nickname', m.nickname, 'grade', m.grade, 'cls', m.cls, 'rank', m.rank,
      'role', m.role, 'status', m.status, 'createdAt', m.created_at) $$;
 
-create or replace function _me() returns members language plpgsql stable security definer set search_path = public as $$
+create or replace function _me() returns members language plpgsql stable security definer set search_path = public, extensions as $$
 declare m members;
 begin
   select * into m from members where id = current_member_id();
@@ -158,14 +158,14 @@ begin
   return m;
 end $$;
 
-create or replace function _approved() returns members language plpgsql stable security definer set search_path = public as $$
+create or replace function _approved() returns members language plpgsql stable security definer set search_path = public, extensions as $$
 declare m members := _me();
 begin
   if m.status <> 'approved' then raise exception '사범님 승인 후 이용할 수 있어요'; end if;
   return m;
 end $$;
 
-create or replace function _coach() returns members language plpgsql stable security definer set search_path = public as $$
+create or replace function _coach() returns members language plpgsql stable security definer set search_path = public, extensions as $$
 declare m members := _approved();
 begin
   if m.role <> 'coach' then raise exception '사범님만 할 수 있어요'; end if;
@@ -177,11 +177,11 @@ begin
   if pin is null or pin !~ '^[0-9]{4}$' then raise exception 'PIN은 숫자 4자리예요'; end if;
 end $$;
 
-create or replace function _notify(target uuid, k text, ref uuid, src uuid) returns void language sql security definer set search_path = public as
+create or replace function _notify(target uuid, k text, ref uuid, src uuid) returns void language sql security definer set search_path = public, extensions as
 $$ insert into notifications (member_id, kind, ref_id, from_id) select target, k, ref, src where target is distinct from src $$;
 
 -- 실패를 남긴다
-create or replace function _fail(p_kind text, p_key text) returns void language sql security definer set search_path = public as $$
+create or replace function _fail(p_kind text, p_key text) returns void language sql security definer set search_path = public, extensions as $$
   delete from auth_fails where at < now() - interval '1 day';
   insert into auth_fails (auth_uid, kind, key) values (auth.uid(), p_kind, p_key);
 $$;
@@ -189,7 +189,7 @@ $$;
 -- 잠겼으면 안내 문구, 아니면 null.
 -- 로그인: 같은 기기·같은 닉네임 10분에 5번, 모든 기기 합쳐 같은 닉네임 1시간에 20번, 한 기기 1시간에 30번.
 -- 닉네임이 있든 없든 똑같이 센다(어떤 닉네임이 가입돼 있는지 알아낼 수 없게).
-create or replace function _throttled(p_kind text, p_key text) returns text language plpgsql stable security definer set search_path = public as $$
+create or replace function _throttled(p_kind text, p_key text) returns text language plpgsql stable security definer set search_path = public, extensions as $$
 begin
   if p_kind = 'login' then
     if (select count(*) from auth_fails f where f.kind = 'login' and f.key = p_key and f.auth_uid = auth.uid() and f.at > now() - interval '10 minutes') >= 5
@@ -208,7 +208,7 @@ begin
 end $$;
 
 -- ───────────────────────── 가입 · 로그인
-create or replace function check_join_code(code text) returns boolean language plpgsql security definer set search_path = public as $$
+create or replace function check_join_code(code text) returns boolean language plpgsql security definer set search_path = public, extensions as $$
 declare msg text;
 begin
   if auth.uid() is null then raise exception '세션이 없어요. 앱을 다시 열어 주세요'; end if;
@@ -220,7 +220,7 @@ begin
 end $$;
 
 create or replace function register(join_code text, nickname text, pin text, grade text, cls text, rank text default '')
-returns jsonb language plpgsql security definer set search_path = public as $$
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 #variable_conflict use_variable
 declare m members; first boolean; n text := trim(nickname); msg text;
 begin
@@ -248,7 +248,7 @@ begin
   return member_json(m);
 end $$;
 
-create or replace function login(nickname text, pin text) returns jsonb language plpgsql security definer set search_path = public as $$
+create or replace function login(nickname text, pin text) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 #variable_conflict use_variable
 declare m members; k text := lower(trim(coalesce(nickname, ''))); msg text; ok boolean;
 begin
@@ -273,14 +273,14 @@ begin
   return member_json(m);
 end $$;
 
-create or replace function logout() returns void language sql security definer set search_path = public as
+create or replace function logout() returns void language sql security definer set search_path = public, extensions as
 $$ delete from devices where auth_uid = auth.uid() $$;
 
-create or replace function me() returns jsonb language sql stable security definer set search_path = public as
+create or replace function me() returns jsonb language sql stable security definer set search_path = public, extensions as
 $$ select member_json(m) from members m where m.id = current_member_id() $$;
 
 create or replace function update_profile(p_nickname text default null, p_grade text default null, p_cls text default null, p_rank text default null)
-returns jsonb language plpgsql security definer set search_path = public as $$
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _me(); n text;
 begin
   if p_nickname is not null then
@@ -296,7 +296,7 @@ begin
   return member_json(m);
 end $$;
 
-create or replace function change_pin(old_pin text, new_pin text) returns void language plpgsql security definer set search_path = public as $$
+create or replace function change_pin(old_pin text, new_pin text) returns void language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _me();
 begin
   if m.pin_hash is distinct from crypt(coalesce(old_pin, ''), m.pin_hash) then raise exception '지금 PIN이 맞지 않아요'; end if;
@@ -306,7 +306,7 @@ begin
 end $$;
 
 -- 탈퇴: 지울 사진 경로를 돌려주고(앱이 저장소에서 지움) 회원을 지우면 나머지는 연쇄 삭제.
-create or replace function withdraw() returns text[] language plpgsql security definer set search_path = public as $$
+create or replace function withdraw() returns text[] language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _me(); paths text[];
 begin
   if m.role = 'coach' and not exists (select 1 from members x where x.role = 'coach' and x.status = 'approved' and x.id <> m.id) then
@@ -324,7 +324,7 @@ create or replace function _daily_amount(c challenges) returns numeric language 
               else coalesce(c.target, 0) end $$;
 
 create or replace function create_challenge(ch jsonb, invite_ids uuid[] default '{}', start_option text default 'today', join_self boolean default true)
-returns jsonb language plpgsql security definer set search_path = public as $$
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _approved(); c challenges; s date; pid uuid; mid uuid;
 begin
   if coalesce(ch->>'days', '') !~ '^[0-9]{1,3}$' or (ch->>'days')::int not between 1 and 100 then
@@ -353,7 +353,7 @@ begin
 end $$;
 
 create or replace function challenge_class(ch jsonb, target_cls text, start_option text default 'today') returns jsonb
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _coach(); ids uuid[];
 begin
   select coalesce(array_agg(id), '{}') into ids from members
@@ -362,7 +362,7 @@ begin
 end $$;
 
 create or replace function respond_invite(part_id uuid, accept boolean, start_option text default 'today') returns void
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _approved(); p participations; s date;
 begin
   select * into p from participations where id = part_id and member_id = m.id;
@@ -373,7 +373,7 @@ begin
     start_date = case when accept then s end where id = p.id;
 end $$;
 
-create or replace function leave_challenge(part_id uuid) returns void language plpgsql security definer set search_path = public as $$
+create or replace function leave_challenge(part_id uuid) returns void language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _me();
 begin
   delete from participations where id = part_id and member_id = m.id;
@@ -381,7 +381,7 @@ begin
 end $$;
 
 create or replace function add_entry(part_id uuid, d date, amount numeric, memo text default '') returns jsonb
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _approved(); p participations; c challenges; e entries; today date := kst_today(); done numeric;
   amt numeric := amount; cap numeric;
 begin
@@ -405,7 +405,7 @@ begin
   return to_jsonb(e);
 end $$;
 
-create or replace function remove_entry(entry_id uuid) returns void language plpgsql security definer set search_path = public as $$
+create or replace function remove_entry(entry_id uuid) returns void language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _me(); e entries;
 begin
   select * into e from entries where id = entry_id;
@@ -416,7 +416,7 @@ end $$;
 
 -- ───────────────────────── 커뮤니티
 create or replace function create_post(p_text text, p_photos text[] default '{}', p_tag jsonb default null) returns jsonb
-language plpgsql security definer set search_path = public as $$
+language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _approved(); p posts; ph text;
 begin
   if coalesce(trim(p_text), '') = '' and cardinality(coalesce(p_photos, '{}')) = 0 then raise exception '글이나 사진을 넣어 주세요'; end if;
@@ -431,14 +431,14 @@ begin
   return to_jsonb(p);
 end $$;
 
-create or replace function update_post(post_id uuid, p_text text) returns void language plpgsql security definer set search_path = public as $$
+create or replace function update_post(post_id uuid, p_text text) returns void language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _approved();
 begin
   update posts set text = left(trim(p_text), 1000) where id = post_id and member_id = m.id;
   if not found then raise exception '본인 글만 고칠 수 있어요'; end if;
 end $$;
 
-create or replace function remove_post(post_id uuid) returns text[] language plpgsql security definer set search_path = public as $$
+create or replace function remove_post(post_id uuid) returns text[] language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _approved(); p posts;
 begin
   select * into p from posts where id = post_id;
@@ -448,7 +448,7 @@ begin
   return p.photos;
 end $$;
 
-create or replace function cheer(post_id uuid, turn_on boolean) returns void language plpgsql security definer set search_path = public as $$
+create or replace function cheer(post_id uuid, turn_on boolean) returns void language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _approved(); author uuid;
 begin
   select member_id into author from posts where id = post_id and not hidden;
@@ -465,7 +465,7 @@ begin
   end if;
 end $$;
 
-create or replace function add_comment(post_id uuid, p_text text) returns jsonb language plpgsql security definer set search_path = public as $$
+create or replace function add_comment(post_id uuid, p_text text) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _approved(); author uuid; c comments;
 begin
   select member_id into author from posts where id = post_id and not hidden;
@@ -476,25 +476,25 @@ begin
   return to_jsonb(c);
 end $$;
 
-create or replace function remove_comment(comment_id uuid) returns void language plpgsql security definer set search_path = public as $$
+create or replace function remove_comment(comment_id uuid) returns void language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _approved();
 begin
   delete from comments where id = comment_id and (member_id = m.id or m.role = 'coach');
   if not found then raise exception '본인 댓글만 지울 수 있어요'; end if;
 end $$;
 
-create or replace function report_post(post_id uuid, reason text default '') returns void language plpgsql security definer set search_path = public as $$
+create or replace function report_post(post_id uuid, reason text default '') returns void language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _approved();
 begin
   insert into reports (post_id, member_id, reason) values (post_id, m.id, left(coalesce(reason, ''), 200)) on conflict do nothing;
 end $$;
 
-create or replace function mark_notifs_read() returns void language sql security definer set search_path = public as
+create or replace function mark_notifs_read() returns void language sql security definer set search_path = public, extensions as
 $$ update notifications set read = true where member_id = current_member_id() $$;
 
 -- 순위·연속 기록용: lo 전날까지 이어진 "연속 활동일 수"(회원별). 앱은 lo 부터의 기록만 받아 와서 여기서 이어 센다.
 -- 활동한 날 = 매일형은 그날 목표를 채운 날, 누적형은 기록한 날 (js/core/scoring.js 와 같은 규칙).
-create or replace function streak_seeds(lo date) returns jsonb language plpgsql stable security definer set search_path = public as $$
+create or replace function streak_seeds(lo date) returns jsonb language plpgsql stable security definer set search_path = public, extensions as $$
 begin
   perform _approved();
   return coalesce((
@@ -512,7 +512,7 @@ begin
 end $$;
 
 -- ───────────────────────── 사범 관리
-create or replace function create_notice(p_text text) returns jsonb language plpgsql security definer set search_path = public as $$
+create or replace function create_notice(p_text text) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _coach(); n notices;
 begin
   if coalesce(trim(p_text), '') = '' then raise exception '공지 내용을 적어 주세요'; end if;
@@ -520,10 +520,10 @@ begin
   return to_jsonb(n);
 end $$;
 
-create or replace function remove_notice(notice_id uuid) returns void language plpgsql security definer set search_path = public as $$
+create or replace function remove_notice(notice_id uuid) returns void language plpgsql security definer set search_path = public, extensions as $$
 begin perform _coach(); delete from notices where id = notice_id; end $$;
 
-create or replace function admin_approve(member_id uuid, ok boolean) returns void language plpgsql security definer set search_path = public as $$
+create or replace function admin_approve(member_id uuid, ok boolean) returns void language plpgsql security definer set search_path = public, extensions as $$
 begin
   perform _coach();
   if ok then
@@ -533,7 +533,7 @@ begin
   end if;
 end $$;
 
-create or replace function admin_reset_pin(member_id uuid, new_pin text) returns void language plpgsql security definer set search_path = public as $$
+create or replace function admin_reset_pin(member_id uuid, new_pin text) returns void language plpgsql security definer set search_path = public, extensions as $$
 begin
   perform _coach();
   perform _check_pin(new_pin);
@@ -543,7 +543,7 @@ begin
   delete from devices d where d.member_id = admin_reset_pin.member_id;   -- 잃어버린 폰 등 모든 기기 로그아웃
 end $$;
 
-create or replace function admin_remove_member(member_id uuid) returns text[] language plpgsql security definer set search_path = public as $$
+create or replace function admin_remove_member(member_id uuid) returns text[] language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _coach(); paths text[];
 begin
   if member_id = m.id then raise exception '본인은 설정에서 탈퇴해 주세요'; end if;
@@ -553,7 +553,7 @@ begin
   return paths;
 end $$;
 
-create or replace function admin_set_role(member_id uuid, make_coach boolean) returns void language plpgsql security definer set search_path = public as $$
+create or replace function admin_set_role(member_id uuid, make_coach boolean) returns void language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _coach();
 begin
   if member_id = m.id and not make_coach then raise exception '본인의 사범 권한은 뺄 수 없어요'; end if;
@@ -563,20 +563,20 @@ begin
   if not found then raise exception '승인된 회원만 바꿀 수 있어요'; end if;
 end $$;
 
-create or replace function admin_get_join_code() returns text language plpgsql stable security definer set search_path = public as $$
+create or replace function admin_get_join_code() returns text language plpgsql stable security definer set search_path = public, extensions as $$
 begin perform _coach(); return (select join_code from settings where id = 1); end $$;
 
-create or replace function admin_set_join_code(code text) returns void language plpgsql security definer set search_path = public as $$
+create or replace function admin_set_join_code(code text) returns void language plpgsql security definer set search_path = public, extensions as $$
 begin
   perform _coach();
   if char_length(trim(code)) not between 4 and 12 then raise exception '가입 코드는 4~12자로 정해 주세요'; end if;
   update settings set join_code = trim(code) where id = 1;
 end $$;
 
-create or replace function admin_hide_post(post_id uuid) returns void language plpgsql security definer set search_path = public as $$
+create or replace function admin_hide_post(post_id uuid) returns void language plpgsql security definer set search_path = public, extensions as $$
 begin perform _coach(); update posts set hidden = true where id = post_id; end $$;
 
-create or replace function admin_today_status() returns jsonb language plpgsql stable security definer set search_path = public as $$
+create or replace function admin_today_status() returns jsonb language plpgsql stable security definer set search_path = public, extensions as $$
 begin
   perform _coach();
   return coalesce((select jsonb_agg(jsonb_build_object(
@@ -590,7 +590,7 @@ begin
     order by m.created_at) from members m where m.status = 'approved'), '[]'::jsonb);
 end $$;
 
-create or replace function admin_reports() returns jsonb language plpgsql stable security definer set search_path = public as $$
+create or replace function admin_reports() returns jsonb language plpgsql stable security definer set search_path = public, extensions as $$
 begin
   perform _coach();
   return coalesce((select jsonb_agg(jsonb_build_object('id', r.id, 'postId', r.post_id, 'reason', r.reason,
@@ -599,7 +599,7 @@ begin
 end $$;
 
 -- 한 사람이 사진을 끝없이 올려 저장 공간을 채우지 못하게(글 4장 × 125개 분량)
-create or replace function photo_quota_ok() returns boolean language plpgsql stable security definer set search_path = public as $$
+create or replace function photo_quota_ok() returns boolean language plpgsql stable security definer set search_path = public, extensions as $$
 begin
   if to_regclass('storage.objects') is null then return true; end if;
   return (select count(*) from storage.objects o where o.bucket_id = 'photos'

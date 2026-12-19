@@ -125,13 +125,18 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 .check { display: flex; gap: 10px; align-items: center; padding: 14px; border-radius: 14px; background: var(--surface-2); font-weight: 700; }
 .check input { width: 22px; height: 22px; accent-color: var(--navy); }
 .pin-dots { display: flex; gap: 16px; justify-content: center; margin: 24px 0 8px; }
-.pin-dots i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--text-3); transition: all .18s var(--ease-out); }
+.pin-dots i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--text-3); transition: background-color .08s, border-color .08s, transform .12s var(--ease-out); }
 .pin-dots i.on { background: var(--navy); border-color: var(--navy); transform: scale(1.12); }
 .pin-dots.err { animation: shake .4s; }
+.pin-dots.busy i { animation: dot-wait .9s ease-in-out infinite; }
+.pin-dots.busy i:nth-child(2) { animation-delay: .12s; } .pin-dots.busy i:nth-child(3) { animation-delay: .24s; } .pin-dots.busy i:nth-child(4) { animation-delay: .36s; }
+@keyframes dot-wait { 50% { opacity: .35; transform: scale(.85); } }
 .pin-dots.err i { border-color: var(--crimson); }
 .keypad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-top: 18px; }
 .keypad button { height: 62px; border-radius: 18px; font-size: 24px; font-weight: 700; background: var(--surface); box-shadow: var(--shadow-1); transition: transform .1s, background .15s; }
-.keypad button:active { transform: scale(.94); background: var(--surface-2); }
+.keypad button { user-select: none; -webkit-user-select: none; }
+.keypad button:active, .keypad button.hit { animation: key-hit .16s var(--ease-out); }
+@keyframes key-hit { 40% { transform: scale(.92); background: var(--surface-2); } }
 .keypad button.fn { background: transparent; box-shadow: none; font-size: 15px; color: var(--text-2); }
 
 /* ── 홈 */

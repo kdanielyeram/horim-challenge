@@ -31,7 +31,11 @@ before(async () => {
     create schema auth;
     create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('test.uid', true), '')::uuid $$;
     grant usage on schema auth, public to anon, authenticated;
-    grant execute on function auth.uid() to anon, authenticated;`);
+    grant execute on function auth.uid() to anon, authenticated;
+    -- 실제 Supabase 처럼 pgcrypto 는 extensions 스키마에 미리 깔려 있다
+    create schema extensions; create extension pgcrypto schema extensions;
+    grant usage on schema extensions to anon, authenticated;
+    set search_path = public, extensions;   -- SQL Editor 기본값과 같게`);
   await db.exec(SCHEMA);
   await db.exec(SCHEMA);
   await db.exec(`update settings set join_code = '0000'`); // 두 번 실행해도 괜찮아야 한다

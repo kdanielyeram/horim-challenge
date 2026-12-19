@@ -13,6 +13,8 @@ body {
 }
 button, input, textarea, select { font: inherit; color: inherit; }
 button { cursor: pointer; border: 0; background: none; padding: 0; }
+button, a, label, input, textarea, select, [data-k] { touch-action: manipulation; }   /* 두 번 누르기 확대 대기 없애기 */
+* { -webkit-tap-highlight-color: transparent; }
 img { max-width: 100%; display: block; }
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: 24px; font-weight: 800; letter-spacing: -.02em; }

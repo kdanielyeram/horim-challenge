@@ -25,7 +25,22 @@ function keypad(host, { onDone }) {
   const dots = host.querySelector('.pin-dots');
   const paint = () => dots.querySelectorAll('i').forEach((d, i) => d.classList.toggle('on', i < pin.length));
   const shake = () => { dots.classList.remove('err'); void dots.offsetWidth; dots.classList.add('err'); haptic(40); };
-  on(host, '[data-k]', 'click', async (e, b) => {
+  // 손가락이 닿는 순간 바로 입력한다(click 은 폰에서 두 번 누르기 확대를 기다리느라 늦고, 같은 숫자를 빨리 두 번 누르면 하나를 삼킨다).
+  const press = (b) => {
+    b.classList.remove('hit'); void b.offsetWidth; b.classList.add('hit');
+    handle(b);
+  };
+  host.addEventListener('pointerdown', e => {
+    const b = e.target.closest('[data-k]');
+    if (!b || !host.contains(b) || e.button > 0) return;
+    e.preventDefault();          // 포커스·이어지는 click 막기
+    press(b);
+  });
+  host.addEventListener('click', e => {   // 키보드(Enter·Space)로 누른 경우만
+    const b = e.target.closest('[data-k]');
+    if (b && e.detail === 0) press(b);
+  });
+  async function handle(b) {
     if (lock) return;
     const k = b.dataset.k;
     if (k === 'del') pin = pin.slice(0, -1);
@@ -34,11 +49,13 @@ function keypad(host, { onDone }) {
     paint();
     if (pin.length === 4) {
       lock = true;
+      const busy = setTimeout(() => dots.classList.add('busy'), 150);   // 서버를 기다리면 점이 숨 쉬듯 깜빡인다
       const ok = await Promise.resolve(onDone(pin)).catch(() => false);
+      clearTimeout(busy); dots.classList.remove('busy');
       if (ok === false) { shake(); pin = ''; setTimeout(paint, 250); }
       lock = false;
     }
-  });
+  }
   return { reset() { pin = ''; paint(); } };
 }
 
