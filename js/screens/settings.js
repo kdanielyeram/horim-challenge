@@ -29,7 +29,7 @@ export function registerSettings() {
         const me = state.me;
         const theme = localStorage.getItem('horim:theme') || 'system';
         el.innerHTML = `${header({ title: '설정' })}
-          <section class="card row" style="gap:14px">${avatar(me.nickname, 56)}<div class="grow"><h2>${esc(me.nickname)}</h2>
+          <section class="card row press" style="gap:14px" data-go="my-status">${avatar(me.nickname, 56)}<div class="grow"><h2>${esc(me.nickname)}</h2>
             <p class="small muted">${esc(me.grade)} · ${esc(me.cls)}${me.rank ? ` · ${esc(me.rank)}` : ''}${me.role === 'coach' ? ' · <b style="color:var(--accent)">사범</b>' : ''}</p></div></section>
           ${isCoach() ? '<div class="section-title"><h2>사범 관리</h2></div><div class="card flat" style="padding:0 14px"><button class="menu-item" data-go="admin">🛡 회원 · 공지 · 오늘 현황</button></div>' : ''}
           <div class="section-title"><h2>내 계정</h2></div>
@@ -40,6 +40,7 @@ export function registerSettings() {
           <div class="seg" data-seg="theme"><span class="seg-pill"></span><button data-v="system" class="${theme === 'system' ? 'on' : ''}">기기 설정</button><button data-v="light" class="${theme === 'light' ? 'on' : ''}">밝게</button><button data-v="dark" class="${theme === 'dark' ? 'on' : ''}">어둡게</button></div>
           <div class="section-title"><h2>정보</h2></div>
           <div class="card flat" style="padding:0 14px">
+            <button class="menu-item" data-go="notices">📢 공지사항</button>
             <button class="menu-item" data-act="privacy">개인정보 안내</button>
             <button class="menu-item" data-act="install">홈 화면에 앱으로 추가하는 법</button>
             <button class="menu-item plain" data-act="logout">로그아웃</button>
@@ -199,7 +200,7 @@ export function registerSettings() {
       on(el, '[data-act]', 'click', async (e, b) => {
         const a = b.dataset.act;
         if (a === 'class') router.go('challenge-new', { classMode: true });
-        if (a === 'notice') { const t = await ask('공지 올리기', '홈 맨 위에 보여요', { area: true }); if (t) { try { await api.notices.create(t); toast('공지를 올렸어요'); changed(); paint(); } catch (er) { toast(er.message); } } }
+        if (a === 'notice') router.go('notice-new');
         if (a === 'code') { const c = await ask('새 가입 코드', '4~12자', { max: 12 }); if (c) { try { await api.admin.setJoinCode(c); toast('가입 코드를 바꿨어요'); paint(); } catch (er) { toast(er.message); } } }
       });
       paint();

@@ -10,6 +10,7 @@ const COLORS = ['흰띠', '노란띠', '초록띠', '파란띠', '빨간띠'];
 const DAN = Array.from({ length: 9 }, (_, i) => `${i + 1}단`);
 export const STUDENT_BELTS = [...COLORS.flatMap(c => [c, `높은 ${c}`]), '1품', '2품', '3품', '4품', ...DAN];
 export const ADULT_BELTS = [...COLORS, ...DAN];
+export const NOTICE_KINDS = ['공지', '훈련', '이벤트', '정보'];
 export const beltsFor = grade => (divisionOf(grade) === '성인부' ? ADULT_BELTS : STUDENT_BELTS);
 
 export const UNITS = {

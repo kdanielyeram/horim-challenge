@@ -57,3 +57,4 @@ h3 { font-size: 15px; font-weight: 700; }
 }
 .screen.no-tabbar { padding-bottom: calc(var(--safe-b) + 24px); display: flex; flex-direction: column; }
 .screen.no-tabbar > * { flex-shrink: 0; }
+.nowrap { white-space: nowrap; }

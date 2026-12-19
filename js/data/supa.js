@@ -244,10 +244,14 @@ export async function createSupa({ url, key, client } = {}) {
 
     notices: {
       async list() {
-        return (await rows(sb.from('notices').select('*').order('created_at', { ascending: false }).limit(20)))
-          .map(n => ({ id: n.id, text: n.text, memberId: n.member_id, createdAt: n.created_at }));
+        return (await rows(sb.from('notices').select('*, members(nickname)').order('pinned', { ascending: false }).order('created_at', { ascending: false }).limit(60)))
+          .map(n => ({ id: n.id, title: n.title || '', text: n.text, category: n.category || '공지', pinned: !!n.pinned, memberId: n.member_id, createdAt: n.created_at, author: n.members ? { nickname: n.members.nickname } : null }));
       },
-      create: text => call('create_notice', { p_text: text }),
+      create(input) {
+        const { text = '', title = '', category = '공지', pinned = false } = typeof input === 'string' ? { text: input } : input || {};
+        return call('create_notice', { p_text: text, p_title: title, p_category: category, p_pinned: !!pinned });
+      },
+      pin: (id, pinned) => call('pin_notice', { notice_id: id, p_pinned: !!pinned }),
       remove: id => call('remove_notice', { notice_id: id }),
     },
 

@@ -347,3 +347,17 @@ test('division follows grade; belt is required and must fit the grade', async ()
   assert.equal((await api.auth.updateProfile({ grade: '성인', rank: '노란띠' })).cls, '성인부');
   await assert.rejects(api.auth.updateProfile({ grade: '중3', rank: '파랑' }), /띠/);
 });
+
+test('notices have title, category and pin; pinned come first', async () => {
+  const { api } = await setup();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  const a = await api.notices.create('그냥 글');
+  assert.equal(a.category, '공지'); assert.equal(a.pinned, false);
+  const b = await api.notices.create({ title: '승급심사', text: '토요일 특강', category: '훈련', pinned: true });
+  await assert.rejects(api.notices.create({ text: 'x', category: '광고' }), /종류/);
+  const list = await api.notices.list();
+  assert.equal(list[0].id, b.id);
+  assert.equal(list[0].author.nickname, '관장님');
+  await api.notices.pin(a.id, true);
+  assert.ok((await api.notices.list()).every(n => n.pinned));
+});

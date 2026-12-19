@@ -6,6 +6,7 @@ import { esc, on, avatar, emptyState } from '../ui/dom.js';
 import { todayKST, addDays, monthRange, weekRange, monthGrid, labelOf, timeKST } from '../core/dates.js';
 import { describe, goalText, dailyAmount, fmtAmount, CLASSES } from '../core/catalog.js';
 import { leaderboard, streakOf, activeDatesByMember, completedDates, seedFor } from '../core/scoring.js';
+import { unreadNotices, noticeTitle } from './board.js';
 import { state } from '../state.js';
 import { bus, isActiveOn, doneOn, progressHTML, catIcon, openRecord, openInvite, segControl } from './shared.js';
 
@@ -23,7 +24,9 @@ export function registerHome() {
 
       el.innerHTML = `
         <header class="topbar"><div class="grow"><p class="small muted hello-date"></p><h1 class="hello-name"></h1></div>
-          <div class="topbar-right"><button class="icon-btn" data-act="notifs" aria-label="알림">🔔<span class="badge-dot hidden"></span></button></div></header>
+          <div class="topbar-right"><button class="icon-btn" data-act="notices" aria-label="공지사항">📢<span class="badge-dot nb-dot hidden"></span></button>
+            <button class="icon-btn" data-act="notifs" aria-label="알림">🔔<span class="badge-dot nf-dot hidden"></span></button>
+            <button class="me-btn" data-act="me" aria-label="내 현황"></button></div></header>
         <div class="banners"></div>
         <section class="card ink streak-card"></section>
         <div class="section-title"><h2>오늘의 챌린지</h2><button class="link" data-act="record">+ 기록하기</button></div>
@@ -43,25 +46,24 @@ export function registerHome() {
         const t = todayKST();
         $('.hello-date').textContent = `${labelOf(t).replace('오늘', '')}${t.replace(/-/g, '. ')}`.trim();
         const nm = state.me.nickname;
-        $('.hello-name').textContent = `${nm}${/님$/.test(nm) ? '' : '님'}, 오늘도 한 판!`;
+        $('.hello-name').innerHTML = `<span>${esc(nm)}${/님$/.test(nm) ? '' : '님'},</span> <span class="nowrap">오늘도 한 판!</span>`;   // 줄이 바뀌면 이름 뒤에서
         const ns = await api.notifs.list();
-        $('.badge-dot').classList.toggle('hidden', !ns.some(n => !n.read));
+        $('.nf-dot').classList.toggle('hidden', !ns.some(n => !n.read));
+        $('.me-btn').innerHTML = avatar(nm, 34);
       };
 
       const paintBanners = async () => {
         const [notices] = await Promise.all([api.notices.list()]);
+        $('.nb-dot').classList.toggle('hidden', !unreadNotices(notices));
         const invites = mine.filter(x => x.part.status === 'invited');
         const box = $('.banners');
-        box.innerHTML = `${notices[0] ? `<button class="banner notice press" data-act="notice"><span>📢</span><span class="grow">${esc(notices[0].text)}</span><span class="faint">›</span></button>` : ''}
+        box.innerHTML = `${notices[0] ? `<button class="banner notice press" data-act="notice"><span>📢</span><span class="grow">${notices[0].pinned ? '📌 ' : ''}${esc(noticeTitle(notices[0]))}</span><span class="faint">›</span></button>` : ''}
           ${invites.length ? `<button class="banner invite press" data-act="invites"><span>🥋</span><span class="grow"><b>${esc(invites[0].inviter?.nickname || '')}</b>님${invites.length > 1 ? ` 외 ${invites.length - 1}명이 건 챌린지` : '이 건 챌린지가'} 수락을 기다려요</span><span class="faint">›</span></button>` : ''}`;
         box.onclick = e => {
           const b = e.target.closest('[data-act]');
           if (!b) return;
-          if (b.dataset.act === 'notice') {
-            const d = document.createElement('div');
-            d.innerHTML = notices.map(n => `<div class="list-item" style="align-items:flex-start"><span>📢</span><div><p>${esc(n.text)}</p><p class="tiny faint">${labelOf(todayKST(new Date(n.createdAt)))}</p></div></div>`).join('');
-            sheet({ title: '공지', content: d });
-          } else openInvite(invites[0], refresh);
+          if (b.dataset.act === 'notice') router.go('notice', { id: notices[0].id });
+          else openInvite(invites[0], refresh);
         };
       };
 
@@ -205,6 +207,8 @@ export function registerHome() {
       on(el, '[data-act]', 'click', async (e, b) => {
         const act = b.dataset.act;
         if (act === 'notifs') router.go('notifs');
+        if (act === 'notices') router.go('notices');
+        if (act === 'me') router.go('my-status');
         else if (act === 'record') openRecord();
         else if (act === 'new') router.go('challenge-new');
         else if (act === 'prev' || act === 'next') {

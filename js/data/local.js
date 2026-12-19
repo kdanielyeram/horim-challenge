@@ -1,6 +1,6 @@
 // localStorage 데모 백엔드. Supabase 백엔드(supa.js)와 같은 인터페이스.
 import { todayKST, startDateFor, canRecordOn, isLate, addDays } from '../core/dates.js';
-import { GRADES, divisionOf, beltsFor } from '../core/catalog.js';
+import { GRADES, divisionOf, beltsFor, NOTICE_KINDS } from '../core/catalog.js';
 import { isDayComplete, activeDatesByMember, streakOf } from '../core/scoring.js';
 import { dailyAmount, MAX_ENTRY } from '../core/catalog.js';
 
@@ -402,16 +402,27 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
       async list() {
         const db = load();
         needMe(db);
-        return [...db.notices].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+        return [...db.notices]
+          .map(n => ({ title: '', category: '공지', pinned: false, ...n, author: pub(db.members.find(m => m.id === n.memberId)) }))
+          .sort((a, b) => (a.pinned !== b.pinned ? (a.pinned ? -1 : 1) : a.createdAt < b.createdAt ? 1 : -1));
       },
-      async create(text) {
+      async create(input) {
         const db = load();
         const me = needCoach(db);
-        const n = { id: uid(), text: String(text).trim().slice(0, 300), memberId: me.id, createdAt: iso() };
+        const { text = '', title = '', category = '공지', pinned = false } = typeof input === 'string' ? { text: input } : input || {};
+        if (!NOTICE_KINDS.includes(category)) fail('공지 종류를 골라 주세요');
+        const n = { id: uid(), text: String(text).trim().slice(0, 1000), title: String(title).trim().slice(0, 40), category, pinned: !!pinned, memberId: me.id, createdAt: iso() };
         if (!n.text) fail('공지 내용을 적어 주세요');
         db.notices.push(n);
         save(db);
         return n;
+      },
+      async pin(id, pinned) {
+        const db = load();
+        needCoach(db);
+        const n = db.notices.find(x => x.id === id);
+        if (n) n.pinned = !!pinned;
+        save(db);
       },
       async remove(id) {
         const db = load();

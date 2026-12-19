@@ -113,9 +113,19 @@ create table if not exists reports (
 create table if not exists notices (
   id uuid primary key default gen_random_uuid(),
   member_id uuid references members on delete set null,
-  text text not null check (char_length(text) between 1 and 300),
+  text text not null check (char_length(text) between 1 and 1000),
   created_at timestamptz not null default now()
 );
+-- 공지 게시판: 제목 · 종류 · 맨 위 고정 (여러 번 실행해도 괜찮다)
+alter table notices add column if not exists title text not null default '';
+alter table notices add column if not exists category text not null default '공지';
+alter table notices add column if not exists pinned boolean not null default false;
+alter table notices drop constraint if exists notices_text_check;
+alter table notices add constraint notices_text_check check (char_length(text) between 1 and 1000);
+alter table notices drop constraint if exists notices_category_check;
+alter table notices add constraint notices_category_check check (category in ('공지', '훈련', '이벤트', '정보'));
+alter table notices drop constraint if exists notices_title_check;
+alter table notices add constraint notices_title_check check (char_length(title) <= 40);
 
 create table if not exists notifications (
   id uuid primary key default gen_random_uuid(),
@@ -547,13 +557,20 @@ begin
 end $$;
 
 -- ───────────────────────── 사범 관리
-create or replace function create_notice(p_text text) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+drop function if exists create_notice(text);
+create or replace function create_notice(p_text text, p_title text default '', p_category text default '공지', p_pinned boolean default false)
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _coach(); n notices;
 begin
   if coalesce(trim(p_text), '') = '' then raise exception '공지 내용을 적어 주세요'; end if;
-  insert into notices (member_id, text) values (m.id, left(trim(p_text), 300)) returning * into n;
+  if coalesce(p_category, '') not in ('공지', '훈련', '이벤트', '정보') then raise exception '공지 종류를 골라 주세요'; end if;
+  insert into notices (member_id, text, title, category, pinned)
+  values (m.id, left(trim(p_text), 1000), left(trim(coalesce(p_title, '')), 40), p_category, coalesce(p_pinned, false)) returning * into n;
   return to_jsonb(n);
 end $$;
+
+create or replace function pin_notice(notice_id uuid, p_pinned boolean) returns void language plpgsql security definer set search_path = public, extensions as $$
+begin perform _coach(); update notices set pinned = coalesce(p_pinned, false) where id = notice_id; end $$;
 
 create or replace function remove_notice(notice_id uuid) returns void language plpgsql security definer set search_path = public, extensions as $$
 begin perform _coach(); delete from notices where id = notice_id; end $$;

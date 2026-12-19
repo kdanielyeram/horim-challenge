@@ -387,3 +387,18 @@ test('old 반 values are migrated to 부 when the schema runs again', async () =
   const rows = (await db.query(`select distinct cls from members`)).rows.map(r => r.cls);
   assert.ok(rows.every(c => ['중등부', '고등부', '성인부'].includes(c)), rows.join());
 });
+
+test('notices have title, category and pin; only coaches write', async () => {
+  const n = await rpc(U.coach, 'create_notice', { p_text: '토요일 승급심사 준비 특강', p_title: '승급심사 특강', p_category: '훈련', p_pinned: true });
+  assert.equal(n.title, '승급심사 특강'); assert.equal(n.category, '훈련'); assert.equal(n.pinned, true);
+  const plain = await rpc(U.coach, 'create_notice', { p_text: '예전 방식도 돼요' });
+  assert.equal(plain.category, '공지'); assert.equal(plain.pinned, false);
+  await rejects(rpc(U.coach, 'create_notice', { p_text: 'x', p_category: '광고' }), /종류/);
+  await rejects(rpc(U.kid, 'create_notice', { p_text: 'x' }), /사범님만/);
+  await rpc(U.coach, 'pin_notice', { notice_id: plain.id, p_pinned: true });
+  const [row] = await as(U.kid, `select pinned from notices where id = $1`, [plain.id]);
+  assert.equal(row.pinned, true);
+  await rejects(rpc(U.kid, 'pin_notice', { notice_id: plain.id, p_pinned: false }), /사범님만/);
+  await rpc(U.coach, 'remove_notice', { notice_id: n.id });
+  await rpc(U.coach, 'remove_notice', { notice_id: plain.id });
+});

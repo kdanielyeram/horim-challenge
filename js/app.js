@@ -14,23 +14,32 @@ if (api.mode === 'demo') document.getElementById('demo-ribbon').classList.remove
 registerOnboarding();
 registerScreens();
 
-const splash = document.createElement('div');
-splash.className = 'splash';
-splash.innerHTML = '<img src="assets/logo-color.png" alt="호림태권도">';
-document.getElementById('app').append(splash);
-splash.querySelector('img').animate(
-  [{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'scale(1)' }],
-  { duration: 600, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'forwards' });
+// 로고 화면은 이 폰에서 앱을 처음 열 때 한 번만. 새로고침·다시 열기는 로고 없이 바로 최신 내용으로.
+const FIRST_OPEN = 'horim:opened';
+const firstOpen = !localStorage.getItem(FIRST_OPEN);
+let splash = null;
+if (firstOpen) {
+  splash = document.createElement('div');
+  splash.className = 'splash';
+  splash.innerHTML = '<img src="assets/logo-color.png" alt="호림태권도">';
+  document.getElementById('app').append(splash);
+  splash.querySelector('img').animate(
+    [{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'scale(1)' }],
+    { duration: 600, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'forwards' });
+}
 
 let me, offline = api.mode === 'offline';
 if (!offline) {
-  try { [me] = await Promise.all([refreshMe(), new Promise(r => setTimeout(r, 900))]); } catch { offline = true; }
+  try { [me] = await Promise.all([refreshMe(), firstOpen ? new Promise(r => setTimeout(r, 900)) : null]); } catch { offline = true; }
 }
+try { localStorage.setItem(FIRST_OPEN, '1'); } catch { /* 괜찮다 */ }
 if (offline) showOffline(); else router.start(rootFor(me));
 api.onRemoteChange?.(() => { if (document.visibilityState === 'visible') changed(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') changed(); });
-await splash.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 320, fill: 'forwards' }).finished;
-splash.remove();
+if (splash) {
+  await splash.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 320, fill: 'forwards' }).finished;
+  splash.remove();
+}
 
 // 새 버전 배포: 열 때·돌아올 때마다 확인 → 새 버전이 자리 잡으면(controllerchange) 바로 바꾼다.
 // 쓰던 글이 있으면 끊지 않고 위쪽 버튼으로 알려 준다.

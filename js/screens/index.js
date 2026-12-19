@@ -3,6 +3,7 @@ import { registerChallenge } from './challenge.js';
 import { registerRecord } from './record.js';
 import { registerCommunity } from './community.js';
 import { registerSettings } from './settings.js';
+import { registerBoard } from './board.js';
 
 export function registerScreens() {
   registerHome();
@@ -10,4 +11,5 @@ export function registerScreens() {
   registerRecord();
   registerCommunity();
   registerSettings();
+  registerBoard();
 }
