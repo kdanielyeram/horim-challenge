@@ -265,3 +265,5 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 
 @keyframes shake { 0%,100% { transform: translateX(0); } 20% { transform: translateX(-7px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(2px); } }
 .hscroll, .proof-strip, .chips.scroll { scroll-padding-inline: 18px; }
+.offline-screen { position: absolute; inset: 0; z-index: 50; display: flex; flex-direction: column; justify-content: center; gap: 14px; padding: 32px 28px; background: var(--bg); text-align: center; }
+.offline-screen img { width: 140px; margin: 0 auto 8px; opacity: .85; }

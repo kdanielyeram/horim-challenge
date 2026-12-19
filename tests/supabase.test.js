@@ -152,3 +152,32 @@ test('internal helpers cannot be called directly (no notification spam, no own h
   await rejects(as(U.coach, `select _notify($1, 'cheer', null, null)`, [id]), /permission denied/);
   await rejects(as(U.coach, `select (_me()).pin_hash`), /permission denied/);
 });
+
+test('review: NULL pin never logs in or changes PIN; NULL join code rejected', async () => {
+  const r = await rpc(U.stranger, 'login', { nickname: '관장님', pin: null }).catch(e => ({ error: e.message }));
+  assert.ok(r.error, 'NULL pin must not log in');
+  assert.equal(await rpc(U.stranger, 'me'), null);
+  await rejects(rpc(U.coach, 'change_pin', { old_pin: null, new_pin: '9999' }), /맞지 않아요/);
+  await rejects(rpc(U.stranger, 'register', { join_code: null, nickname: '널코드', pin: '1234', grade: '고1', cls: '일반' }), /가입 코드/);
+});
+
+test('review: challenge tag is reduced to safe typed fields', async () => {
+  await rpc(U.coach, 'admin_set_join_code', { code: '0000' });
+  const p = await rpc(U.coach, 'create_post', { p_text: 'x', p_tag: { title: 'a'.repeat(200), day: '<img src=x onerror=alert(1)>', evil: 1 } });
+  assert.equal(p.challenge_tag.title.length, 60);
+  assert.equal(p.challenge_tag.day, null);
+  assert.equal(p.challenge_tag.evil, undefined);
+  const q = await rpc(U.coach, 'create_post', { p_text: 'y', p_tag: { title: '옆차기', day: 6 } });
+  assert.equal(q.challenge_tag.day, 6);
+});
+
+test('review: approving a 사범-grade sign-up does not grant coach rights', async () => {
+  await rpc(U.kid, 'register', { join_code: '0000', nickname: '가짜사범', pin: '1234', grade: '사범', cls: '성인' });
+  const [{ id }] = await as(U.coach, `select id from members where nickname = '가짜사범'`);
+  await rpc(U.coach, 'admin_approve', { member_id: id, ok: true });
+  const [m] = await as(U.coach, `select role from members where id = $1`, [id]);
+  assert.equal(m.role, 'member');
+  await rpc(U.coach, 'admin_set_role', { member_id: id, make_coach: true });
+  assert.equal((await as(U.coach, `select role from members where id = $1`, [id]))[0].role, 'coach');
+  await rejects(rpc(U.kid, 'admin_remove_member', { member_id: (await as(U.coach, `select id from members where nickname = '관장님'`))[0].id }), /사범님은 내보낼 수 없어요/);
+});

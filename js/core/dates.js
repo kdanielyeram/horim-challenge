@@ -99,3 +99,8 @@ export function relTime(iso, now = new Date()) {
   if (d < 7) return `${d}일 전`;
   return labelOf(todayKST(new Date(iso)), now);
 }
+
+// 기록 시트: '오늘'을 고른 채 자정을 넘기면 저장 순간의 오늘로, 지난 날짜를 직접 골랐으면 그 날짜로.
+export function recordDate({ picked, openedOn, now = new Date() }) {
+  return picked === openedOn ? todayKST(now) : picked;
+}

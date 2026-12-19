@@ -37,6 +37,7 @@ const SHELL = [
   './js/ui/draft.js',
   './js/ui/image.js',
   './js/ui/motion.js',
+  './js/ui/offline.js',
   './js/ui/router.js',
   './manifest.webmanifest',
   './vendor/supabase.js',

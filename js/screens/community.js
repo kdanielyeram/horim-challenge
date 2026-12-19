@@ -16,7 +16,7 @@ function postHTML(p, { full = false } = {}) {
   return `<article class="post" data-post="${p.id}">
     <div class="post-head">${avatar(p.author.nickname, 38)}<div class="grow"><p class="who">${esc(p.author.nickname)} ${p.author.role === 'coach' ? '<span class="tag navy">사범</span>' : `<span class="tag">${esc(p.author.cls)}</span>`}</p>
       <p class="tiny muted">${relTime(p.createdAt)}</p></div><button class="icon-btn" data-menu aria-label="더보기" style="font-size:18px">⋯</button></div>
-    ${p.challengeTag ? `<div class="ch-tag">🔥 ${esc(p.challengeTag.title)}${p.challengeTag.day ? ` · ${p.challengeTag.day}일째` : ''}</div>` : ''}
+    ${p.challengeTag ? `<div class="ch-tag">🔥 ${esc(p.challengeTag.title)}${p.challengeTag.day ? ` · ${esc(p.challengeTag.day)}일째` : ''}</div>` : ''}
     ${p.text ? `<p class="post-text">${esc(full ? p.text : p.text.length > 240 ? p.text.slice(0, 240) + '…' : p.text)}</p>` : ''}
     ${n ? `<div class="post-photos n${n}">${p.photos.map((u, i) => `<button data-photo="${i}"><img src="${u}" alt="인증 사진 ${i + 1}" loading="lazy"></button>`).join('')}</div>` : ''}
     <div class="post-actions"><button data-cheer class="${p.cheered ? 'on' : ''}" aria-label="응원"><span class="em">👊</span><span class="cnt">${p.cheers || ''}</span> 파이팅</button>
@@ -153,7 +153,7 @@ export function registerCommunity() {
       const files = [];   // {blob, url}
       el.innerHTML = `${header({ title: editId ? '글 고치기' : '글쓰기', back: true, right: '<button class="btn primary small" data-act="post">올리기</button>' })}
         <form onsubmit="return false">
-          ${params.tag ? `<div class="ch-tag" style="margin:0 0 10px">🔥 ${esc(params.tag.title)}${params.tag.day ? ` · ${params.tag.day}일째` : ''}</div>` : ''}
+          ${params.tag ? `<div class="ch-tag" style="margin:0 0 10px">🔥 ${esc(params.tag.title)}${params.tag.day ? ` · ${esc(params.tag.day)}일째` : ''}</div>` : ''}
           <textarea class="input" name="text" maxlength="1000" placeholder="오늘 운동 어땠어요? 한 줄이어도 좋아요" style="min-height:140px"></textarea>
           ${editId ? '' : `<div class="thumbs"></div>
           <label class="add-photo press" aria-label="사진 추가">📷<input type="file" accept="image/*" multiple hidden></label>

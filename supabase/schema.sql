@@ -171,7 +171,7 @@ $$ insert into notifications (member_id, kind, ref_id, from_id) select target, k
 
 -- ───────────────────────── 가입 · 로그인
 create or replace function check_join_code(code text) returns boolean language sql stable security definer set search_path = public as
-$$ select trim(code) = (select join_code from settings where id = 1) $$;
+$$ select coalesce(trim(code) = (select join_code from settings where id = 1), false) $$;
 
 create or replace function register(join_code text, nickname text, pin text, grade text, cls text, rank text default '')
 returns jsonb language plpgsql security definer set search_path = public as $$
@@ -179,7 +179,7 @@ returns jsonb language plpgsql security definer set search_path = public as $$
 declare m members; first boolean; n text := trim(nickname);
 begin
   if auth.uid() is null then raise exception '세션이 없어요. 앱을 다시 열어 주세요'; end if;
-  if trim(join_code) <> (select s.join_code from settings s where s.id = 1) then raise exception '가입 코드가 맞지 않아요'; end if;
+  if trim(coalesce(join_code, '')) is distinct from (select s.join_code from settings s where s.id = 1) then raise exception '가입 코드가 맞지 않아요'; end if;
   if grade not in ('중3', '고1', '고2', '고3', '성인', '사범') then raise exception '현재는 중학교 3학년부터 참여할 수 있어요'; end if;
   if cls not in ('입시반', '일반', '성인') then raise exception '반을 골라 주세요'; end if;
   perform _check_pin(pin);
@@ -206,7 +206,7 @@ begin
   if m.locked_until is not null and m.locked_until > now() then
     raise exception 'PIN을 5번 틀려서 10분 동안 잠겼어요. 잠시 뒤에 다시 해 주세요';
   end if;
-  if m.pin_hash <> crypt(pin, m.pin_hash) then
+  if m.pin_hash is distinct from crypt(coalesce(pin, ''), m.pin_hash) then
     if m.failed + 1 >= 5 then
       update members set failed = 0, locked_until = now() + interval '10 minutes' where id = m.id;
       -- 실패 횟수를 남기려고 예외 대신 결과로 돌려준다
@@ -247,7 +247,7 @@ end $$;
 create or replace function change_pin(old_pin text, new_pin text) returns void language plpgsql security definer set search_path = public as $$
 declare m members := _me();
 begin
-  if m.pin_hash <> crypt(old_pin, m.pin_hash) then raise exception '지금 PIN이 맞지 않아요'; end if;
+  if m.pin_hash is distinct from crypt(coalesce(old_pin, ''), m.pin_hash) then raise exception '지금 PIN이 맞지 않아요'; end if;
   perform _check_pin(new_pin);
   update members set pin_hash = crypt(new_pin, gen_salt('bf', 8)) where id = m.id;
 end $$;
@@ -326,7 +326,7 @@ create or replace function add_entry(part_id uuid, d date, amount numeric, memo 
 language plpgsql security definer set search_path = public as $$
 declare m members := _approved(); p participations; c challenges; e entries; today date := kst_today(); done numeric;
 begin
-  select * into p from participations where id = part_id and member_id = m.id;
+  select * into p from participations where id = part_id and member_id = m.id for update;
   if p.id is null or p.status <> 'active' then raise exception '진행 중인 챌린지가 아니에요'; end if;
   if d > today or d < today - 6 then raise exception '최근 7일까지만 기록할 수 있어요'; end if;
   if d < p.start_date then raise exception '아직 시작 전인 챌린지예요'; end if;
@@ -360,7 +360,9 @@ begin
   foreach ph in array coalesce(p_photos, '{}') loop
     if split_part(ph, '/', 1) <> m.id::text then raise exception '사진 경로가 올바르지 않아요'; end if;
   end loop;
-  insert into posts (member_id, text, photos, challenge_tag) values (m.id, left(trim(coalesce(p_text, '')), 1000), coalesce(p_photos, '{}'), p_tag)
+  insert into posts (member_id, text, photos, challenge_tag) values (m.id, left(trim(coalesce(p_text, '')), 1000), coalesce(p_photos, '{}'),
+    case when jsonb_typeof(p_tag) = 'object' then jsonb_build_object('title', left(coalesce(p_tag->>'title', ''), 60),
+      'day', case when p_tag->>'day' ~ '^[0-9]{1,3}$' then (p_tag->>'day')::int end) end)
   returning * into p;
   return to_jsonb(p);
 end $$;
@@ -438,7 +440,7 @@ create or replace function admin_approve(member_id uuid, ok boolean) returns voi
 begin
   perform _coach();
   if ok then
-    update members set status = 'approved', role = case when grade = '사범' then 'coach' else role end where id = admin_approve.member_id;
+    update members set status = 'approved' where id = admin_approve.member_id;
   else
     delete from members where id = admin_approve.member_id and status = 'pending';
   end if;
@@ -456,9 +458,19 @@ create or replace function admin_remove_member(member_id uuid) returns text[] la
 declare m members := _coach(); paths text[];
 begin
   if member_id = m.id then raise exception '본인은 설정에서 탈퇴해 주세요'; end if;
+  if exists (select 1 from members x where x.id = admin_remove_member.member_id and x.role = 'coach') then raise exception '사범님은 내보낼 수 없어요. 먼저 사범 권한을 빼 주세요'; end if;
   select coalesce(array_agg(p), '{}') into paths from posts, unnest(photos) p where posts.member_id = admin_remove_member.member_id;
   delete from members where id = admin_remove_member.member_id;
   return paths;
+end $$;
+
+create or replace function admin_set_role(member_id uuid, make_coach boolean) returns void language plpgsql security definer set search_path = public as $$
+declare m members := _coach();
+begin
+  if member_id = m.id and not make_coach then raise exception '본인의 사범 권한은 뺄 수 없어요'; end if;
+  update members set role = case when make_coach then 'coach' else 'member' end
+  where id = admin_set_role.member_id and status = 'approved';
+  if not found then raise exception '승인된 회원만 바꿀 수 있어요'; end if;
 end $$;
 
 create or replace function admin_get_join_code() returns text language plpgsql stable security definer set search_path = public as $$
@@ -566,7 +578,8 @@ $storage$;
 do $rt$
 begin
   if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
-    begin execute 'alter publication supabase_realtime add table entries, posts'; exception when duplicate_object then null; end;
+    begin execute 'alter publication supabase_realtime add table entries'; exception when duplicate_object then null; end;
+    begin execute 'alter publication supabase_realtime add table posts'; exception when duplicate_object then null; end;
   end if;
 end
 $rt$;

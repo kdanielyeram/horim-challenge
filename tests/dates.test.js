@@ -65,3 +65,12 @@ test('labelOf says 내일 for tomorrow', async () => {
   const { labelOf } = await import('../js/core/dates.js');
   assert.equal(labelOf('2026-12-21', at('2026-12-20T03:00:00Z')), '내일');
 });
+
+test('review: record sheet opened before midnight saves to the new day unless a past day was picked', async () => {
+  const { recordDate } = await import('../js/core/dates.js');
+  const opened = '2026-12-20';
+  const after = at('2026-12-20T15:01:00Z'); // 12/21 00:01 KST
+  assert.equal(recordDate({ picked: opened, openedOn: opened, now: after }), '2026-12-21');
+  assert.equal(recordDate({ picked: '2026-12-18', openedOn: opened, now: after }), '2026-12-18');
+  assert.equal(recordDate({ picked: opened, openedOn: opened, now: at('2026-12-20T10:00:00Z') }), '2026-12-20');
+});

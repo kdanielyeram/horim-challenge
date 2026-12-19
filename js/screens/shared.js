@@ -3,7 +3,7 @@ import { api } from '../data/api.js';
 import { router } from '../ui/router.js';
 import { sheet, stamp, toast, spring } from '../ui/motion.js';
 import { esc, on, avatar } from '../ui/dom.js';
-import { todayKST, addDays, backfillChoices, canRecordOn, labelOf } from '../core/dates.js';
+import { todayKST, addDays, backfillChoices, canRecordOn, labelOf, recordDate } from '../core/dates.js';
 import { describe, goalText, dailyAmount, fmtAmount, categoryOf } from '../core/catalog.js';
 import { completedDates, progressOf, isDayComplete } from '../core/scoring.js';
 import { state } from '../state.js';
@@ -93,6 +93,7 @@ export async function openRecord({ partId = null, date = null } = {}) {
     const share = body.querySelector('[name=share]').checked;
     try {
       btn.disabled = true;
+      curDate = recordDate({ picked: curDate, openedOn: choices[0].key });
       await api.entries.add({ partId: curPart, date: curDate, amount, memo });
       btn.classList.add('done');
       btn.textContent = '✓ 저장했어요';

@@ -189,3 +189,24 @@ test('today status', async () => {
   const st = await api.admin.todayStatus();
   assert.equal(st.find(s => s.member.nickname === '민준').done, true);
 });
+
+test('review: 사범 grade sign-up stays member on approval; coach rights are explicit; coaches cannot be removed', async () => {
+  const { api, coach } = await setup();
+  const fake = await api.auth.register({ joinCode: '0000', nickname: '가짜사범', pin: '3333', grade: '사범', cls: '성인', rank: '' });
+  await api.auth.logout();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  await api.admin.approve(fake.id, true);
+  assert.equal((await api.members.list()).find(m => m.id === fake.id).role, 'member');
+  await api.admin.setRole(fake.id, true);
+  assert.equal((await api.members.list()).find(m => m.id === fake.id).role, 'coach');
+  await api.auth.logout();
+  await api.auth.login({ nickname: '가짜사범', pin: '3333' });
+  await assert.rejects(api.admin.removeMember(coach.id), /사범님은 내보낼 수 없어요/);
+});
+
+test('review: challenge tag keeps only a short title and a numeric day', async () => {
+  const { api } = await setup();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  const p = await api.posts.create({ text: 'x', challengeTag: { title: 'a'.repeat(200), day: '<img onerror=1>', evil: 1 } });
+  assert.deepEqual(p.challengeTag, { title: 'a'.repeat(60), day: null });
+});

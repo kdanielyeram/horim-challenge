@@ -83,17 +83,6 @@ test('posts.create uploads photos under my folder, then creates the post', async
   assert.deepEqual(call.args.p_photos, c.rec.uploaded);
 });
 
-test('withdraw removes my photos before deleting the account', async () => {
-  const order = [];
-  const c = fakeClient({ posts: [{ id: 'a', member_id: 'm1', photos: ['m1/a.jpg', 'm1/b.jpg'] }, { id: 'b', member_id: 'm2', photos: ['m2/c.jpg'] }] },
-    { me: () => ME, withdraw: () => { order.push('withdraw'); return []; } });
-  const st = c.storage.from;
-  c.storage.from = () => ({ ...st(), remove: async p => { order.push('remove:' + p.join(',')); return { error: null }; } });
-  const api = await createSupa({ client: c });
-  await api.auth.withdraw();
-  assert.deepEqual(order, ['remove:m1/a.jpg,m1/b.jpg', 'withdraw']);
-});
-
 test('feed turns photo paths into signed URLs and counts cheers', async () => {
   const c = fakeClient({
     members: [{ id: 'm1', nickname: '관장님', grade: '사범', cls: '성인', rank: '', role: 'coach', status: 'approved', created_at: 't' }],
@@ -104,4 +93,20 @@ test('feed turns photo paths into signed URLs and counts cheers', async () => {
   assert.deepEqual(p.photos, ['https://signed/m1/a.jpg']);
   assert.equal(p.cheers, 2); assert.equal(p.cheered, true); assert.equal(p.comments, 2); assert.equal(p.mine, true);
   assert.equal(p.author.nickname, '관장님');
+});
+
+test('review: withdraw clears the whole photo folder (hidden posts, orphans) and aborts if removal fails', async () => {
+  const order = [];
+  const c = fakeClient({}, { me: () => ME, withdraw: () => { order.push('withdraw'); return []; } });
+  let failRemove = false;
+  c.storage.from = () => ({
+    list: async (folder) => ({ data: folder === 'm1' ? [{ name: 'a.jpg' }, { name: 'orphan.jpg' }] : [], error: null }),
+    remove: async p => { if (failRemove) return { error: { message: 'x' } }; order.push('remove:' + p.join(',')); return { error: null }; },
+  });
+  const api = await createSupa({ client: c });
+  await api.auth.withdraw();
+  assert.deepEqual(order, ['remove:m1/a.jpg,m1/orphan.jpg', 'withdraw']);
+  order.length = 0; failRemove = true;
+  await assert.rejects(api.auth.withdraw(), /사진/);
+  assert.deepEqual(order, []);
 });

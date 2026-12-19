@@ -61,6 +61,17 @@ export async function createSupa({ url, key, client } = {}) {
     return new Map(data.filter(d => d.signedUrl).map(d => [d.path, d.signedUrl]));
   };
   const removePhotos = async paths => { if (paths?.length) await sb.storage.from(BUCKET).remove(paths); };
+  // 회원 폴더의 사진을 전부 지움(숨긴 글·올리다 실패한 사진 포함). 실패하면 멈춘다.
+  const clearFolder = async memberId => {
+    for (;;) {
+      const { data, error } = await sb.storage.from(BUCKET).list(memberId, { limit: 100 });
+      if (error) fail('사진 목록을 불러오지 못했어요. 다시 해 주세요');
+      if (!data?.length) return;
+      const { error: e2 } = await sb.storage.from(BUCKET).remove(data.map(f => `${memberId}/${f.name}`));
+      if (e2) fail('사진을 지우지 못했어요. 다시 해 주세요');
+      if (data.length < 100) return;
+    }
+  };
 
   const POST_COLS = '*, cheers(member_id), comments(count)';
   const views = async list => {
@@ -99,9 +110,7 @@ export async function createSupa({ url, key, client } = {}) {
       },
       changePin: (oldPin, newPin) => call('change_pin', { old_pin: String(oldPin), new_pin: String(newPin) }),
       async withdraw() {
-        const mid = await myId();
-        const mine = await rows(sb.from('posts').select('photos').eq('member_id', mid));
-        await removePhotos(mine.flatMap(p => p.photos || []));
+        await clearFolder(await myId());
         await call('withdraw');
         meCache = null;
       },
@@ -236,7 +245,8 @@ export async function createSupa({ url, key, client } = {}) {
     admin: {
       approve: (memberId, ok) => call('admin_approve', { member_id: memberId, ok }),
       resetPin: (memberId, pin) => call('admin_reset_pin', { member_id: memberId, new_pin: String(pin) }),
-      async removeMember(memberId) { await removePhotos(await call('admin_remove_member', { member_id: memberId })); },
+      async removeMember(memberId) { await call('admin_remove_member', { member_id: memberId }); await clearFolder(memberId).catch(() => {}); },
+      setRole: (memberId, makeCoach) => call('admin_set_role', { member_id: memberId, make_coach: !!makeCoach }),
       getJoinCode: () => call('admin_get_join_code'),
       setJoinCode: code => call('admin_set_join_code', { code }),
       todayStatus: () => call('admin_today_status'),

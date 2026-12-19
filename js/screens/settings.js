@@ -136,7 +136,7 @@ export function registerSettings() {
           <div class="section-title" style="margin-top:4px"><h2>가입 승인 대기 ${pending.length ? `<span class="tag red">${pending.length}</span>` : ''}</h2></div>
           <div class="card flat" style="padding:4px 14px">${pending.length ? pending.map(m => `<div class="list-item">${avatar(m.nickname, 36)}<div class="grow"><b>${esc(m.nickname)}</b>
             <p class="tiny muted">${esc(m.grade)} · ${esc(m.cls)}${m.rank ? ` · ${esc(m.rank)}` : ''} · ${relTime(m.createdAt)} 신청</p></div>
-            <button class="btn ghost small" data-no="${m.id}">거절</button><button class="btn primary small" data-ok="${m.id}">승인</button></div>`).join('') : '<p class="small muted" style="padding:12px 0">대기 중인 신청이 없어요.</p>'}</div>
+            <button class="btn ghost small" data-no="${m.id}">거절</button><button class="btn primary small" data-ok="${m.id}" data-grade="${esc(m.grade)}">승인</button></div>`).join('') : '<p class="small muted" style="padding:12px 0">대기 중인 신청이 없어요.</p>'}</div>
           <div class="section-title"><h2>오늘 현황</h2><span class="small muted">${done} / ${status.length}명 기록</span></div>
           <div class="status-grid">${status.map(s => `<div class="status-cell ${s.done ? 'ok' : ''}">${esc(s.member.nickname)}<br><span class="tiny">${s.done ? '했어요 ✓' : s.active ? '아직' : '챌린지 없음'}</span></div>`).join('')}</div>
           <div class="section-title"><h2>챌린지 · 공지</h2></div>
@@ -147,7 +147,7 @@ export function registerSettings() {
           ${reports.length ? `<div class="section-title"><h2>신고된 글 <span class="tag red">${reports.length}</span></h2></div><div class="card flat" style="padding:4px 14px">${reports.map(r => `<div class="list-item"><span class="grow small">${esc(r.post.text || '(사진 글)')}</span><button class="btn ghost small" data-view="${r.post.id}">보기</button><button class="btn danger small" data-hide="${r.post.id}">숨기기</button></div>`).join('')}</div>` : ''}
           <div class="section-title"><h2>회원 (${all.length}명)</h2></div>
           <div class="card flat" style="padding:4px 14px">${all.map(m => `<div class="list-item">${avatar(m.nickname, 32)}<div class="grow"><b>${esc(m.nickname)}</b> ${m.role === 'coach' ? '<span class="tag navy">사범</span>' : ''}<p class="tiny muted">${esc(m.grade)} · ${esc(m.cls)}</p></div>
-            ${m.id !== state.me.id ? `<button class="btn ghost small" data-pin="${m.id}" data-name="${esc(m.nickname)}">PIN 초기화</button><button class="icon-btn" data-out="${m.id}" data-name="${esc(m.nickname)}" aria-label="내보내기" style="font-size:15px">✕</button>` : ''}</div>`).join('')}</div>
+            ${m.id !== state.me.id ? `<button class="btn ghost small" data-role="${m.id}" data-coach="${m.role === 'coach' ? 1 : ''}" data-name="${esc(m.nickname)}">${m.role === 'coach' ? '사범 해제' : '사범 지정'}</button><button class="btn ghost small" data-pin="${m.id}" data-name="${esc(m.nickname)}">PIN 초기화</button><button class="icon-btn" data-out="${m.id}" data-name="${esc(m.nickname)}" aria-label="내보내기" style="font-size:15px">✕</button>` : ''}</div>`).join('')}</div>
           <div class="section-title"><h2>가입 코드</h2></div>
           <div class="card flat row"><b class="grow" style="font-size:20px;letter-spacing:.1em">${esc(code)}</b><button class="btn ghost small" data-act="code">바꾸기</button></div>
           <p class="tiny faint" style="margin:8px 2px">코드를 바꿔도 이미 가입한 회원은 그대로예요.</p>`;
@@ -162,7 +162,7 @@ export function registerSettings() {
         d.querySelector('button').onclick = () => { val = d.querySelector('.input').value.trim(); s.close(); };
         setTimeout(() => d.querySelector('.input').focus(), 300);
       });
-      on(el, '[data-ok]', 'click', async (e, b) => { await api.admin.approve(b.dataset.ok, true); toast('승인했어요'); changed(); paint(); });
+      on(el, '[data-ok]', 'click', async (e, b) => { if (b.dataset.grade === '사범' && !(await confirm({ title: '학년을 \'사범\'으로 골랐어요', body: '승인해도 일반 회원으로 들어와요. 사범 권한은 회원 목록의 \'사범 지정\'으로 따로 줄 수 있어요.', ok: '승인' }))) return; await api.admin.approve(b.dataset.ok, true); toast('승인했어요'); changed(); paint(); });
       on(el, '[data-no]', 'click', async (e, b) => { if (await confirm({ title: '가입 신청을 거절할까요?', body: '신청 정보가 지워져요.', ok: '거절', danger: true })) { await api.admin.approve(b.dataset.no, false); paint(); } });
       on(el, '[data-pin]', 'click', async (e, b) => {
         const pin = String(Math.floor(1000 + Math.random() * 9000));
@@ -170,9 +170,15 @@ export function registerSettings() {
         await api.admin.resetPin(b.dataset.pin, pin);
         toast(`새 PIN ${pin}`);
       });
+      on(el, '[data-role]', 'click', async (e, b) => {
+        const make = !b.dataset.coach;
+        if (!(await confirm({ title: make ? `${b.dataset.name}님을 사범으로 지정할까요?` : `${b.dataset.name}님의 사범 권한을 뺄까요?`,
+          body: make ? '회원 승인·내보내기·공지·가입 코드 변경을 모두 할 수 있게 돼요.' : '일반 회원으로 바뀌어요.', ok: make ? '지정' : '해제', danger: make }))) return;
+        try { await api.admin.setRole(b.dataset.role, make); toast(make ? '사범으로 지정했어요' : '사범 권한을 뺐어요'); paint(); } catch (er) { toast(er.message); }
+      });
       on(el, '[data-out]', 'click', async (e, b) => {
         if (!(await confirm({ title: `${b.dataset.name}님을 내보낼까요?`, body: '이 회원의 기록·글·사진이 모두 지워져요.', ok: '내보내기', danger: true }))) return;
-        await api.admin.removeMember(b.dataset.out); changed(); paint();
+        try { await api.admin.removeMember(b.dataset.out); changed(); paint(); } catch (er) { toast(er.message); }
       });
       on(el, '[data-rmn]', 'click', async (e, b) => { await api.notices.remove(b.dataset.rmn); changed(); paint(); });
       on(el, '[data-hide]', 'click', async (e, b) => { await api.admin.hidePost(b.dataset.hide); toast('숨겼어요'); changed(); paint(); });

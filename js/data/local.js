@@ -260,7 +260,9 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
           db.photos[path] = await blobToDataUrl(b);
           paths.push(path);
         }
-        const p = { id: uid(), memberId: me.id, text: t.slice(0, 1000), photos: paths, challengeTag, createdAt: iso(), hidden: false };
+        const tag = challengeTag && typeof challengeTag === 'object'
+          ? { title: String(challengeTag.title || '').slice(0, 60), day: /^\d{1,3}$/.test(String(challengeTag.day)) ? Number(challengeTag.day) : null } : null;
+        const p = { id: uid(), memberId: me.id, text: t.slice(0, 1000), photos: paths, challengeTag: tag, createdAt: iso(), hidden: false };
         db.posts.push(p);
         save(db);
         return postView(db, p, me);
@@ -408,7 +410,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         needCoach(db);
         const m = db.members.find(x => x.id === memberId);
         if (!m) fail('회원을 찾을 수 없어요');
-        if (ok) { m.status = 'approved'; if (m.grade === '사범') m.role = 'coach'; } else removeMemberData(db, memberId);
+        if (ok) m.status = 'approved'; else removeMemberData(db, memberId);
         save(db);
       },
       async resetPin(memberId, newPin) {
@@ -424,7 +426,17 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         const db = load();
         const me = needCoach(db);
         if (memberId === me.id) fail('본인은 설정에서 탈퇴해 주세요');
+        if (db.members.some(m => m.id === memberId && m.role === 'coach')) fail('사범님은 내보낼 수 없어요. 먼저 사범 권한을 빼 주세요');
         removeMemberData(db, memberId);
+        save(db);
+      },
+      async setRole(memberId, makeCoach) {
+        const db = load();
+        const me = needCoach(db);
+        if (memberId === me.id && !makeCoach) fail('본인의 사범 권한은 뺄 수 없어요');
+        const m = db.members.find(x => x.id === memberId && x.status === 'approved');
+        if (!m) fail('승인된 회원만 바꿀 수 있어요');
+        m.role = makeCoach ? 'coach' : 'member';
         save(db);
       },
       async getJoinCode() { const db = load(); needCoach(db); return db.settings.joinCode; },
