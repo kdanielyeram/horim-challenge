@@ -238,7 +238,7 @@ export function registerOnboarding() {
         <button class="btn ghost block" data-act="out">다른 닉네임으로 로그인</button></div></div>`;
       el.querySelector('[data-act=re]').onclick = async () => {
         const me = await refreshMe();
-        if (me?.status === 'approved') { await enterApp(); toast('승인됐어요! 환영해요 🐯'); } else toast('아직 승인 전이에요');
+        if (!me) { await enterApp(); toast('가입 신청이 거절됐어요. 사범님께 여쭤봐 주세요'); } else if (me.status === 'approved') { await enterApp(); toast('승인됐어요! 환영해요 🐯'); } else toast('아직 승인 전이에요');
       };
       el.querySelector('[data-act=out]').onclick = async () => { await api.auth.logout(); await enterApp(); };
     },

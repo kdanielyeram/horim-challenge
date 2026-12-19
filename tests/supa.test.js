@@ -1,0 +1,107 @@
+// js/data/supa.js 가 서버 응답(snake_case)을 화면이 쓰는 모양(camelCase)으로 바꾸는지 확인.
+// 실제 서버 대신 호출을 기록하는 가짜 클라이언트를 쓴다.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createSupa } from '../js/data/supa.js';
+
+function fakeClient(tables = {}, rpcs = {}) {
+  const calls = [];
+  const query = (table) => {
+    const q = { table, filters: [], range: null };
+    const b = {
+      select() { return b; }, order() { return b; }, limit() { return b; },
+      eq(c, v) { q.filters.push(['eq', c, v]); return b; }, neq(c, v) { q.filters.push(['neq', c, v]); return b; },
+      in(c, v) { q.filters.push(['in', c, v]); return b; }, gte(c, v) { q.filters.push(['gte', c, v]); return b; },
+      lte(c, v) { q.filters.push(['lte', c, v]); return b; }, lt(c, v) { q.filters.push(['lt', c, v]); return b; },
+      not(c, op, v) { q.filters.push(['not', c, v]); return b; },
+      range(a, z) { q.range = [a, z]; return b; },
+      maybeSingle() { q.single = true; return b; },
+      then(res, rej) {
+        calls.push(q);
+        let rows = (tables[table] || []).filter(r => q.filters.every(([op, c, v]) =>
+          op === 'eq' ? r[c] === v : op === 'neq' ? r[c] !== v : op === 'in' ? v.includes(r[c]) : op === 'gte' ? r[c] >= v : op === 'lte' ? r[c] <= v : op === 'lt' ? r[c] < v : true));
+        if (q.range) rows = rows.slice(q.range[0], q.range[1] + 1);
+        return Promise.resolve({ data: q.single ? rows[0] || null : rows, error: null }).then(res, rej);
+      },
+    };
+    return b;
+  };
+  const rec = { removed: [], uploaded: [] };
+  return {
+    calls, rec,
+    auth: { getSession: async () => ({ data: { session: { user: { id: 'u' } } } }), signInAnonymously: async () => ({ data: {}, error: null }) },
+    from: query,
+    rpc: async (fn, args) => { calls.push({ rpc: fn, args }); const h = rpcs[fn]; if (!h) return { data: null, error: null }; try { return { data: await h(args), error: null }; } catch (e) { return { data: null, error: { message: e.message } }; } },
+    storage: { from: () => ({
+      upload: async (path) => { rec.uploaded.push(path); return { error: null }; },
+      remove: async (paths) => { rec.removed.push(...paths); return { error: null }; },
+      createSignedUrls: async (paths) => ({ data: paths.map(p => ({ path: p, signedUrl: `https://signed/${p}` })), error: null }),
+    }) },
+    channel: () => ({ on() { return this; }, subscribe() { return this; } }),
+  };
+}
+const ME = { id: 'm1', nickname: '관장님', grade: '사범', cls: '성인', rank: '', role: 'coach', status: 'approved', createdAt: 't' };
+
+test('login error in the result becomes a thrown Korean error', async () => {
+  const api = await createSupa({ client: fakeClient({}, { login: () => ({ error: '닉네임 또는 PIN이 맞지 않아요 (1/5)' }) }) });
+  await assert.rejects(api.auth.login({ nickname: 'x', pin: '0000' }), /1\/5/);
+});
+
+test('server error message is passed through as-is', async () => {
+  const api = await createSupa({ client: fakeClient({}, { add_entry: () => { throw new Error('이미 완료한 날이에요'); }, me: () => ME }) });
+  await assert.rejects(api.entries.add({ partId: 'p', date: '2026-12-20', amount: 1 }), /이미 완료/);
+});
+
+test('entries.range maps rows to camelCase and keeps only active participations', async () => {
+  const c = fakeClient({
+    members: [{ id: 'm1', nickname: '관장님', grade: '사범', cls: '성인', rank: '', role: 'coach', status: 'approved', created_at: 't' }],
+    participations: [
+      { id: 'p1', challenge_id: 'c1', member_id: 'm1', status: 'active', start_date: '2026-12-10', invited_by: null },
+      { id: 'p2', challenge_id: 'c1', member_id: 'm1', status: 'invited', start_date: null, invited_by: 'm2' }],
+    entries: [{ id: 'e1', participation_id: 'p1', member_id: 'm1', date: '2026-12-19', amount: '90', memo: '', late: true, created_at: 't' }],
+    challenges: [{ id: 'c1', created_by: 'm1', title: '', category: 'tkd', exercise: '옆차기', side: 'both', unit: 'reps', mode: 'daily', per_set: '30', sets: '3', weight: null, target: null, days: 14, end_date: null, created_at: 't' }],
+  }, { me: () => ME });
+  const api = await createSupa({ client: c });
+  const r = await api.entries.range({ from: '2026-12-01', to: '2026-12-31' });
+  assert.equal(r.parts.length, 1);
+  assert.deepEqual(r.parts[0], { id: 'p1', challengeId: 'c1', memberId: 'm1', status: 'active', startDate: '2026-12-10', invitedBy: null });
+  assert.deepEqual(r.entries[0], { id: 'e1', participationId: 'p1', memberId: 'm1', date: '2026-12-19', amount: 90, memo: '', late: true, createdAt: 't' });
+  assert.equal(r.challenges[0].perSet, 30);
+  assert.equal(r.challenges[0].sets, 3);
+  assert.equal(r.challenges[0].target, null);
+  assert.equal(r.members[0].createdAt, 't');
+});
+
+test('posts.create uploads photos under my folder, then creates the post', async () => {
+  const c = fakeClient({ posts: [], members: [] }, { me: () => ME, create_post: a => ({ id: 'post1', ...a }) });
+  const api = await createSupa({ client: c });
+  c.from = new Proxy(c.from, { apply: (f, t, [table]) => f(table) });
+  await api.posts.create({ text: 'hi', photos: [new Blob(['x'], { type: 'image/jpeg' })] }).catch(() => {});
+  assert.equal(c.rec.uploaded.length, 1);
+  assert.match(c.rec.uploaded[0], /^m1\/.+\.jpg$/);
+  const call = c.calls.find(x => x.rpc === 'create_post');
+  assert.deepEqual(call.args.p_photos, c.rec.uploaded);
+});
+
+test('withdraw removes my photos before deleting the account', async () => {
+  const order = [];
+  const c = fakeClient({ posts: [{ id: 'a', member_id: 'm1', photos: ['m1/a.jpg', 'm1/b.jpg'] }, { id: 'b', member_id: 'm2', photos: ['m2/c.jpg'] }] },
+    { me: () => ME, withdraw: () => { order.push('withdraw'); return []; } });
+  const st = c.storage.from;
+  c.storage.from = () => ({ ...st(), remove: async p => { order.push('remove:' + p.join(',')); return { error: null }; } });
+  const api = await createSupa({ client: c });
+  await api.auth.withdraw();
+  assert.deepEqual(order, ['remove:m1/a.jpg,m1/b.jpg', 'withdraw']);
+});
+
+test('feed turns photo paths into signed URLs and counts cheers', async () => {
+  const c = fakeClient({
+    members: [{ id: 'm1', nickname: '관장님', grade: '사범', cls: '성인', rank: '', role: 'coach', status: 'approved', created_at: 't' }],
+    posts: [{ id: 'p', member_id: 'm1', text: 'hi', photos: ['m1/a.jpg'], challenge_tag: null, created_at: 't', cheers: [{ member_id: 'm1' }, { member_id: 'm9' }], comments: [{ count: 2 }] }],
+  }, { me: () => ME });
+  const api = await createSupa({ client: c });
+  const [p] = await api.posts.feed({});
+  assert.deepEqual(p.photos, ['https://signed/m1/a.jpg']);
+  assert.equal(p.cheers, 2); assert.equal(p.cheered, true); assert.equal(p.comments, 2); assert.equal(p.mine, true);
+  assert.equal(p.author.nickname, '관장님');
+});

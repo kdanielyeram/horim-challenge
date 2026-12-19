@@ -4,6 +4,7 @@ import { router } from './ui/router.js';
 import { registerOnboarding, rootFor } from './screens/onboarding.js';
 import { refreshMe } from './state.js';
 import { registerScreens } from './screens/index.js';
+import { changed } from './screens/shared.js';
 
 const theme = localStorage.getItem('horim:theme');
 if (theme && theme !== 'system') document.documentElement.dataset.theme = theme;
@@ -22,6 +23,8 @@ splash.querySelector('img').animate(
 
 const [me] = await Promise.all([refreshMe(), new Promise(r => setTimeout(r, 900))]);
 router.start(rootFor(me));
+api.onRemoteChange?.(() => { if (document.visibilityState === 'visible') changed(); });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') changed(); });
 await splash.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 320, fill: 'forwards' }).finished;
 splash.remove();
 

@@ -1,0 +1,259 @@
+// Supabase 백엔드. local.js 와 같은 인터페이스.
+// 쓰기는 전부 supabase/schema.sql 의 RPC 함수로, 읽기는 RLS 로 보호된 테이블에서.
+const BUCKET = 'photos';
+const SIGN_SECONDS = 3600;
+const PAGE = 1000;
+
+async function loadClientLib() {
+  if (globalThis.supabase?.createClient) return globalThis.supabase;
+  await new Promise((ok, no) => {
+    const s = document.createElement('script');
+    s.src = new URL('../../vendor/supabase.js', import.meta.url).href;
+    s.onload = ok; s.onerror = () => no(new Error('서버 연결 도구를 불러오지 못했어요'));
+    document.head.append(s);
+  });
+  return globalThis.supabase;
+}
+
+const num = v => (v == null ? null : Number(v));
+const mem = r => r && ({ id: r.id, nickname: r.nickname, grade: r.grade, cls: r.cls, rank: r.rank, role: r.role, status: r.status, createdAt: r.created_at ?? r.createdAt });
+const chal = r => r && ({
+  id: r.id, createdBy: r.created_by, title: r.title, category: r.category, exercise: r.exercise, side: r.side,
+  unit: r.unit, mode: r.mode, perSet: num(r.per_set), sets: num(r.sets), weight: num(r.weight), target: num(r.target),
+  days: r.days, endDate: r.end_date, createdAt: r.created_at,
+});
+const part = r => r && ({ id: r.id, challengeId: r.challenge_id, memberId: r.member_id, status: r.status, startDate: r.start_date, invitedBy: r.invited_by });
+const entry = r => r && ({ id: r.id, participationId: r.participation_id, memberId: r.member_id, date: r.date, amount: Number(r.amount), memo: r.memo, late: r.late, createdAt: r.created_at });
+
+export async function createSupa({ url, key, client } = {}) {
+  const sb = client || (await loadClientLib()).createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true } });
+
+  // 기기마다 익명 세션 하나. 회원 정보는 서버의 devices 표가 이 세션과 회원을 이어 준다.
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) {
+    const { error } = await sb.auth.signInAnonymously();
+    if (error) throw new Error('서버에 연결하지 못했어요. 잠시 뒤 다시 열어 주세요');
+  }
+
+  const fail = msg => { throw new Error(msg); };
+  const call = async (fn, args = {}) => {
+    const { data, error } = await sb.rpc(fn, args);
+    if (error) fail(error.message || '잠시 뒤 다시 해 주세요');
+    return data;
+  };
+  const rows = async q => { const { data, error } = await q; if (error) fail(error.message); return data || []; };
+  const allRows = async build => {
+    const out = [];
+    for (let i = 0; ; i += PAGE) {
+      const page = await rows(build().range(i, i + PAGE - 1));
+      out.push(...page);
+      if (page.length < PAGE) return out;
+    }
+  };
+  let meCache = null;
+  const me = async () => (meCache ||= mem(await call('me')));
+  const myId = async () => (await me())?.id || fail('다시 로그인해 주세요');
+  const memberMap = async () => new Map((await allRows(() => sb.from('members').select('id, nickname, grade, cls, rank, role, status, created_at').order('created_at'))).map(r => [r.id, mem(r)]));
+  const sign = async paths => {
+    if (!paths.length) return new Map();
+    const { data, error } = await sb.storage.from(BUCKET).createSignedUrls(paths, SIGN_SECONDS);
+    if (error) return new Map();
+    return new Map(data.filter(d => d.signedUrl).map(d => [d.path, d.signedUrl]));
+  };
+  const removePhotos = async paths => { if (paths?.length) await sb.storage.from(BUCKET).remove(paths); };
+
+  const POST_COLS = '*, cheers(member_id), comments(count)';
+  const views = async list => {
+    const [members, urls, mid] = await Promise.all([memberMap(), sign(list.flatMap(p => p.photos || [])), myId()]);
+    return list.filter(p => members.has(p.member_id)).map(p => ({
+      id: p.id, text: p.text, challengeTag: p.challenge_tag || null, createdAt: p.created_at,
+      photos: (p.photos || []).map(x => urls.get(x)).filter(Boolean),
+      author: members.get(p.member_id),
+      cheers: (p.cheers || []).length,
+      cheered: (p.cheers || []).some(c => c.member_id === mid),
+      comments: p.comments?.[0]?.count ?? 0,
+      mine: p.member_id === mid,
+    }));
+  };
+  const comment = (r, members) => ({ id: r.id, postId: r.post_id, memberId: r.member_id, text: r.text, createdAt: r.created_at, author: members.get(r.member_id) });
+
+  const api = {
+    mode: 'server',
+    auth: {
+      checkJoinCode: code => call('check_join_code', { code: String(code) }),
+      async register({ joinCode, nickname, pin, grade, cls, rank }) {
+        meCache = mem(await call('register', { join_code: String(joinCode), nickname, pin: String(pin), grade, cls, rank: rank || '' }));
+        return meCache;
+      },
+      async login({ nickname, pin }) {
+        const r = await call('login', { nickname, pin: String(pin) });
+        if (r?.error) fail(r.error);
+        meCache = mem(r);
+        return meCache;
+      },
+      async logout() { await call('logout'); meCache = null; },
+      async me() { meCache = mem(await call('me')); return meCache; },
+      async updateProfile({ nickname, grade, cls, rank }) {
+        meCache = mem(await call('update_profile', { p_nickname: nickname ?? null, p_grade: grade ?? null, p_cls: cls ?? null, p_rank: rank ?? null }));
+        return meCache;
+      },
+      changePin: (oldPin, newPin) => call('change_pin', { old_pin: String(oldPin), new_pin: String(newPin) }),
+      async withdraw() {
+        const mid = await myId();
+        const mine = await rows(sb.from('posts').select('photos').eq('member_id', mid));
+        await removePhotos(mine.flatMap(p => p.photos || []));
+        await call('withdraw');
+        meCache = null;
+      },
+    },
+
+    members: {
+      async list({ status } = {}) {
+        const list = [...(await memberMap()).values()];
+        return status ? list.filter(m => m.status === status) : list;
+      },
+    },
+
+    challenges: {
+      async create(ch, { inviteIds = [], startOption = 'today', joinSelf = true } = {}) {
+        return chal(await call('create_challenge', { ch, invite_ids: [...new Set(inviteIds)], start_option: startOption, join_self: joinSelf }));
+      },
+      async myParticipations() {
+        const mid = await myId();
+        const mine = (await rows(sb.from('participations').select('*').eq('member_id', mid))).map(part);
+        if (!mine.length) return [];
+        const chIds = [...new Set(mine.map(p => p.challengeId))];
+        const [chs, ents, all, members] = await Promise.all([
+          rows(sb.from('challenges').select('*').in('id', chIds)),
+          allRows(() => sb.from('entries').select('*').in('participation_id', mine.map(p => p.id)).order('date')),
+          rows(sb.from('participations').select('*').in('challenge_id', chIds).neq('status', 'declined')),
+          memberMap(),
+        ]);
+        const chById = new Map(chs.map(r => [r.id, chal(r)]));
+        return mine.map(p => ({
+          part: p,
+          ch: chById.get(p.challengeId),
+          inviter: members.get(p.invitedBy) || null,
+          entries: ents.filter(e => e.participation_id === p.id).map(entry),
+          others: all.filter(o => o.challenge_id === p.challengeId && o.member_id !== mid).map(o => members.get(o.member_id)).filter(Boolean),
+        })).filter(x => x.ch);
+      },
+      respond: (partId, accept, startOption = 'today') => call('respond_invite', { part_id: partId, accept, start_option: startOption }),
+      leave: partId => call('leave_challenge', { part_id: partId }),
+    },
+
+    entries: {
+      async add({ partId, date, amount, memo = '' }) {
+        return entry(await call('add_entry', { part_id: partId, d: date, amount: Number(amount), memo }));
+      },
+      remove: entryId => call('remove_entry', { entry_id: entryId }),
+      async range({ from, to }) {
+        const lo = new Date(Date.parse(`${from}T00:00:00Z`) - 60 * 86400e3).toISOString().slice(0, 10);
+        const [members, parts, ents] = await Promise.all([
+          memberMap(),
+          allRows(() => sb.from('participations').select('*').eq('status', 'active')),
+          allRows(() => sb.from('entries').select('*').gte('date', lo).lte('date', to).order('date')),
+        ]);
+        const approved = [...members.values()].filter(m => m.status === 'approved');
+        const ids = new Set(approved.map(m => m.id));
+        const ps = parts.map(part).filter(p => ids.has(p.memberId));
+        const partIds = new Set(ps.map(p => p.id));
+        const chIds = [...new Set(ps.map(p => p.challengeId))];
+        const chs = chIds.length ? await rows(sb.from('challenges').select('*').in('id', chIds)) : [];
+        return { members: approved, parts: ps, entries: ents.filter(e => partIds.has(e.participation_id)).map(entry), challenges: chs.map(chal) };
+      },
+    },
+
+    posts: {
+      async create({ text = '', photos = [], challengeTag = null }) {
+        if (photos.length > 4) fail('사진은 4장까지 올릴 수 있어요');
+        const mid = await myId();
+        const paths = [];
+        try {
+          for (const blob of photos) {
+            const path = `${mid}/${globalThis.crypto.randomUUID()}.jpg`;
+            const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+            if (error) fail('사진을 올리지 못했어요. 인터넷 연결을 확인해 주세요');
+            paths.push(path);
+          }
+          const p = await call('create_post', { p_text: text, p_photos: paths, p_tag: challengeTag });
+          return api.posts.get(p.id);
+        } catch (e) {
+          await removePhotos(paths).catch(() => {});
+          throw e;
+        }
+      },
+      async feed({ filter = 'all', before = null, limit = 20 } = {}) {
+        let q = sb.from('posts').select(POST_COLS).order('created_at', { ascending: false }).limit(limit);
+        if (before) q = q.lt('created_at', before);
+        if (filter !== 'all') {
+          const [members, m] = await Promise.all([memberMap(), me()]);
+          const ids = [...members.values()].filter(x => (filter === 'cls' ? x.cls === m.cls : x.role === 'coach')).map(x => x.id);
+          q = q.in('member_id', ids);
+        }
+        return views(await rows(q));
+      },
+      async photoFeed({ before = null, limit = 30 } = {}) {
+        let q = sb.from('posts').select(POST_COLS).not('photos', 'eq', '{}').order('created_at', { ascending: false }).limit(limit);
+        if (before) q = q.lt('created_at', before);
+        return views(await rows(q));
+      },
+      async get(postId) {
+        const r = await rows(sb.from('posts').select(POST_COLS).eq('id', postId).maybeSingle());
+        const [v] = r && !Array.isArray(r) ? await views([r]) : await views(r);
+        return v || fail('글을 찾을 수 없어요');
+      },
+      async update(postId, { text }) { await call('update_post', { post_id: postId, p_text: text }); return api.posts.get(postId); },
+      cheer: (postId, on) => call('cheer', { post_id: postId, turn_on: !!on }),
+      async comments(postId) {
+        const [list, members] = await Promise.all([rows(sb.from('comments').select('*').eq('post_id', postId).order('created_at')), memberMap()]);
+        return list.map(r => comment(r, members)).filter(c => c.author);
+      },
+      async comment(postId, text) { const r = await call('add_comment', { post_id: postId, p_text: text }); return comment(r, await memberMap()); },
+      removeComment: id => call('remove_comment', { comment_id: id }),
+      async remove(postId) { await removePhotos(await call('remove_post', { post_id: postId })); },
+      report: (postId, reason = '') => call('report_post', { post_id: postId, reason }),
+      photoUrl: async u => u,
+    },
+
+    notices: {
+      async list() {
+        return (await rows(sb.from('notices').select('*').order('created_at', { ascending: false }).limit(20)))
+          .map(n => ({ id: n.id, text: n.text, memberId: n.member_id, createdAt: n.created_at }));
+      },
+      create: text => call('create_notice', { p_text: text }),
+      remove: id => call('remove_notice', { notice_id: id }),
+    },
+
+    notifs: {
+      async list() {
+        const [list, members] = await Promise.all([rows(sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(100)), memberMap()]);
+        return list.map(n => ({ id: n.id, memberId: n.member_id, kind: n.kind, refId: n.ref_id, fromId: n.from_id, read: n.read, createdAt: n.created_at, from: members.get(n.from_id) || null }));
+      },
+      markRead: () => call('mark_notifs_read'),
+    },
+
+    admin: {
+      approve: (memberId, ok) => call('admin_approve', { member_id: memberId, ok }),
+      resetPin: (memberId, pin) => call('admin_reset_pin', { member_id: memberId, new_pin: String(pin) }),
+      async removeMember(memberId) { await removePhotos(await call('admin_remove_member', { member_id: memberId })); },
+      getJoinCode: () => call('admin_get_join_code'),
+      setJoinCode: code => call('admin_set_join_code', { code }),
+      todayStatus: () => call('admin_today_status'),
+      hidePost: postId => call('admin_hide_post', { post_id: postId }),
+      reports: () => call('admin_reports'),
+      async challengeClass(ch, cls, startOption = 'today') { return chal(await call('challenge_class', { ch, target_cls: cls, start_option: startOption })); },
+    },
+
+    // 다른 사람이 기록하거나 글을 올리면 알려 줌(홈·피드 새로고침용)
+    onRemoteChange(fn) {
+      let t = null;
+      const ping = () => { clearTimeout(t); t = setTimeout(fn, 400); };
+      sb.channel('horim-live')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'entries' }, ping)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'posts' }, ping)
+        .subscribe();
+    },
+  };
+  return api;
+}
