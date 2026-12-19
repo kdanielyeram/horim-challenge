@@ -48,6 +48,7 @@ export const router = {
     queue(() => renderTab(t, 'fade'));
   },
   go(id, params = {}) {
+    hideKeyboard();
     nav.push({ id, params });
     queue(() => pushLayer(id, params));
   },
@@ -60,8 +61,11 @@ export const router = {
   current: () => nav.state(),
   onChange(f) { listeners.add(f); return () => listeners.delete(f); },
   // 로그인 전/후처럼 뿌리 화면 자체가 바뀔 때. home 이 뒤로 가기의 마지막 화면이 된다.
-  reset(rootId, mode = 'fade') { closeAllOverlays(); nav = createNav({ home: rootId }); return queue(() => renderTab(rootId, mode)); },
+  reset(rootId, mode = 'fade') { hideKeyboard(); closeAllOverlays(); nav = createNav({ home: rootId }); return queue(() => renderTab(rootId, mode)); },
 };
+
+// 화면이 바뀌면 폰 키보드를 내린다(앞 화면 입력칸이 포커스를 쥐고 있으면 다음 화면 키패드 위로 키보드가 뜬다).
+function hideKeyboard() { const a = document.activeElement; if (a && a !== document.body && a.matches?.('input, textarea, select')) a.blur(); }
 
 function queue(fn) { busy = busy.then(fn).catch(e => console.error(e)); return busy; }
 
@@ -77,6 +81,7 @@ function onPop(e) {
 }
 
 async function handleBack({ fromHistory = false } = {}) {
+  hideKeyboard();
   const s = nav.state();
   const topOverlay = s.overlays[s.overlays.length - 1];
   const r = nav.back();
@@ -98,7 +103,12 @@ async function handleBack({ fromHistory = false } = {}) {
       break;
     }
     case 'pop': keep(); queue(() => popLayer()); break;
-    case 'to-home': keep(); queue(() => renderTab('home', 'fade')); break;
+    case 'to-tab': keep(); queue(() => renderTab(r.tab, 'fade')); break;
+    case 'to-home':
+      keep();
+      queue(() => renderTab(nav.state().tab, 'fade'));   // 로그인 전엔 첫 화면이 '홈'이다
+      if (r.hint) toast('홈 화면이에요 · 한 번 더 누르면 앱이 종료돼요');
+      break;
     case 'exit-hint': keep(); toast('한 번 더 누르면 앱이 종료돼요'); break;
     case 'exit':
       if (fromHistory) history.go(-(depth + 1));   // base 너머로 → 앱 종료

@@ -2,8 +2,8 @@
 import { api } from '../data/api.js';
 import { router } from '../ui/router.js';
 import { sheet, toast, confirm, stagger } from '../ui/motion.js';
-import { esc, on, avatar, header, emptyState } from '../ui/dom.js';
-import { GRADES, CLASSES } from '../core/catalog.js';
+import { esc, on, avatar, header, emptyState, beltOptions } from '../ui/dom.js';
+import { GRADES, divisionOf, beltsFor } from '../core/catalog.js';
 import { relTime } from '../core/dates.js';
 import { state, refreshMe, isCoach } from '../state.js';
 import { changed, segControl } from './shared.js';
@@ -82,19 +82,25 @@ export function registerSettings() {
         <form onsubmit="return false">
           <label class="field"><span>닉네임</span><input class="input" name="nickname" maxlength="10" value="${esc(me.nickname)}"></label>
           <div class="field"><span>학년</span><div class="chips">${grades.map(g => `<button type="button" class="chip ${g === me.grade ? 'on' : ''}" data-grade="${g}">${g}</button>`).join('')}</div></div>
-          <div class="field"><span>반</span><div class="chips">${CLASSES.map(c => `<button type="button" class="chip ${c === me.cls ? 'on' : ''}" data-cls="${c}">${c}</button>`).join('')}</div></div>
-          <label class="field"><span>급 · 단</span><input class="input" name="rank" maxlength="12" value="${esc(me.rank || '')}"></label>
+          <p class="tiny faint div-hint" style="margin:-6px 2px 12px">${divisionOf(me.grade)} 순위에 들어가요.</p>
+          <label class="field"><span>띠 (필수)</span><select class="input" name="rank">${beltOptions(beltsFor(me.grade), me.rank || '')}</select></label>
           <p class="err-text"></p>
           <button class="btn primary block" data-act="save">저장</button></form>`;
-      let grade = me.grade, cls = me.cls;
+      let grade = me.grade;
+      const beltSel = el.querySelector('[name=rank]');
       el.querySelector('[data-act=back]').onclick = () => router.back();
       const dirty = () => router.markDirty(true, { saved: false });
       el.querySelector('form').addEventListener('input', dirty);
-      on(el, '[data-grade]', 'click', (e, b) => { grade = b.dataset.grade; el.querySelectorAll('[data-grade]').forEach(c => c.classList.toggle('on', c === b)); dirty(); });
-      on(el, '[data-cls]', 'click', (e, b) => { cls = b.dataset.cls; el.querySelectorAll('[data-cls]').forEach(c => c.classList.toggle('on', c === b)); dirty(); });
+      on(el, '[data-grade]', 'click', (e, b) => {
+        grade = b.dataset.grade; el.querySelectorAll('[data-grade]').forEach(c => c.classList.toggle('on', c === b));
+        el.querySelector('.div-hint').textContent = `${divisionOf(grade)} 순위에 들어가요.`;
+        beltSel.innerHTML = beltOptions(beltsFor(grade), beltsFor(grade).includes(beltSel.value) ? beltSel.value : '');
+        dirty();
+      });
       el.querySelector('[data-act=save]').onclick = async () => {
         try {
-          await api.auth.updateProfile({ nickname: el.querySelector('[name=nickname]').value, grade, cls, rank: el.querySelector('[name=rank]').value });
+          if (!beltSel.value) throw new Error('띠를 골라 주세요');
+          await api.auth.updateProfile({ nickname: el.querySelector('[name=nickname]').value, grade, rank: beltSel.value });
           await refreshMe();
           router.markDirty(false);
           toast('저장했어요');
@@ -142,7 +148,7 @@ export function registerSettings() {
           <div class="status-grid">${status.map(s => `<div class="status-cell ${s.done ? 'ok' : ''}">${esc(s.member.nickname)}<br><span class="tiny">${s.done ? '했어요 ✓' : s.active ? '아직' : '챌린지 없음'}</span></div>`).join('')}</div>
           <div class="section-title"><h2>챌린지 · 공지</h2></div>
           <div class="card flat" style="padding:0 14px">
-            <button class="menu-item" data-act="class">🥋 반 전체에 챌린지 걸기</button>
+            <button class="menu-item" data-act="class">🥋 부 전체에 챌린지 걸기</button>
             <button class="menu-item" data-act="notice">📢 공지 올리기</button></div>
           ${notices.length ? `<div class="card flat" style="padding:4px 14px;margin-top:8px">${notices.map(n => `<div class="list-item"><span class="grow small">${esc(n.text)}</span><button class="btn ghost small" data-rmn="${n.id}">내리기</button></div>`).join('')}</div>` : ''}
           ${reports.length ? `<div class="section-title"><h2>신고된 글 <span class="tag red">${reports.length}</span></h2></div><div class="card flat" style="padding:4px 14px">${reports.map(r => `<div class="list-item"><span class="grow small">${esc(r.post.text || '(사진 글)')}</span><button class="btn ghost small" data-view="${r.post.id}">보기</button><button class="btn danger small" data-hide="${r.post.id}">숨기기</button></div>`).join('')}</div>` : ''}

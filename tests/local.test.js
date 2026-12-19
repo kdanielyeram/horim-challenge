@@ -32,29 +32,29 @@ test('first member becomes approved coach', async () => {
 
 test('wrong join code rejected', async () => {
   const { api } = await setup();
-  await assert.rejects(api.auth.register({ joinCode: '9999', nickname: 'x', pin: '1234', grade: '고2', cls: '일반', rank: '' }), /가입 코드가 맞지 않아요/);
+  await assert.rejects(api.auth.register({ joinCode: '9999', nickname: 'x', pin: '1234', grade: '고2', cls: '일반', rank: '흰띠' }), /가입 코드가 맞지 않아요/);
 });
 
 test('grade below 중3 rejected', async () => {
   const { api } = await setup();
-  await assert.rejects(api.auth.register({ joinCode: '0000', nickname: '어린이', pin: '1234', grade: '중2', cls: '일반', rank: '' }), /중학교 3학년부터/);
+  await assert.rejects(api.auth.register({ joinCode: '0000', nickname: '어린이', pin: '1234', grade: '중2', cls: '일반', rank: '흰띠' }), /중학교 3학년부터/);
 });
 
 test('duplicate nickname rejected', async () => {
   const { api } = await setup();
-  await assert.rejects(api.auth.register({ joinCode: '0000', nickname: '민준', pin: '1234', grade: '고2', cls: '일반', rank: '' }), /이미 쓰고 있는 닉네임/);
+  await assert.rejects(api.auth.register({ joinCode: '0000', nickname: '민준', pin: '1234', grade: '고2', cls: '일반', rank: '흰띠' }), /이미 쓰고 있는 닉네임/);
 });
 
 test('pending cannot post', async () => {
   const { api } = await setup();
-  await api.auth.register({ joinCode: '0000', nickname: '서연', pin: '3333', grade: '중3', cls: '일반', rank: '' });
+  await api.auth.register({ joinCode: '0000', nickname: '서연', pin: '3333', grade: '중3', cls: '일반', rank: '흰띠' });
   await assert.rejects(api.posts.create({ text: 'hi', photos: [] }), /사범님 승인 후/);
 });
 
 test('pin stored hashed', async () => {
   const storage = memStorage();
   const api = createLocal({ storage, now: clock() });
-  await api.auth.register({ joinCode: '0000', nickname: '테스트', pin: '4321', grade: '성인', cls: '성인', rank: '' });
+  await api.auth.register({ joinCode: '0000', nickname: '테스트', pin: '4321', grade: '성인', cls: '성인', rank: '1단' });
   assert.ok(!storage.getItem('horim:db').includes('"4321"'));
 });
 
@@ -192,7 +192,7 @@ test('today status', async () => {
 
 test('review: 사범 grade sign-up stays member on approval; coach rights are explicit; coaches cannot be removed', async () => {
   const { api, coach } = await setup();
-  const fake = await api.auth.register({ joinCode: '0000', nickname: '가짜사범', pin: '3333', grade: '성인', cls: '성인', rank: '' });
+  const fake = await api.auth.register({ joinCode: '0000', nickname: '가짜사범', pin: '3333', grade: '성인', cls: '성인', rank: '1단' });
   await api.auth.logout();
   await api.auth.login({ nickname: '관장님', pin: '1111' });
   await api.admin.approve(fake.id, true);
@@ -285,7 +285,7 @@ test('review2: last coach cannot withdraw; demoting drops the 사범 grade', asy
   await api.admin.setRole(kid.id, true);
   await api.auth.logout();
   await api.auth.login({ nickname: '민준', pin: '2222' });
-  await api.auth.updateProfile({ grade: '사범' });
+  await api.auth.updateProfile({ grade: '사범', rank: '1단' });
   await api.auth.logout();
   await api.auth.login({ nickname: '관장님', pin: '1111' });
   await api.admin.setRole(kid.id, false);
@@ -294,12 +294,12 @@ test('review2: last coach cannot withdraw; demoting drops the 사범 grade', asy
 
 test('review2: only the first member may sign up as 사범', async () => {
   const { api } = await setup();
-  await assert.rejects(api.auth.register({ joinCode: '0000', nickname: '사칭', pin: '1234', grade: '사범', cls: '성인' }), /사범/);
+  await assert.rejects(api.auth.register({ joinCode: '0000', nickname: '사칭', pin: '1234', grade: '사범', cls: '성인', rank: '1단' }), /사범/);
 });
 
 test('review2: rejecting only works on pending sign-ups; pending users see only themselves', async () => {
   const { api, kid } = await setup();
-  const p = await api.auth.register({ joinCode: '0000', nickname: '새싹', pin: '1234', grade: '고1', cls: '일반' });
+  const p = await api.auth.register({ joinCode: '0000', nickname: '새싹', pin: '1234', grade: '고1', cls: '일반', rank: '흰띠' });
   assert.deepEqual((await api.members.list()).map(m => m.id), [p.id]);
   await api.auth.logout();
   await api.auth.login({ nickname: '관장님', pin: '1111' });
@@ -336,4 +336,14 @@ test('checkNickname reports taken names before the PIN step', async () => {
   await assert.rejects(api.auth.checkNickname({ joinCode: '0000', nickname: '민준' }), /이미 '민준'/);
   await assert.rejects(api.auth.checkNickname({ joinCode: '0000', nickname: '민' }), /2~10자/);
   await assert.rejects(api.auth.checkNickname({ joinCode: '1234', nickname: '새친구' }), /가입 코드/);
+});
+
+test('division follows grade; belt is required and must fit the grade', async () => {
+  const { api } = await setup();
+  await assert.rejects(api.auth.register({ joinCode: '0000', nickname: '띠없음', pin: '1234', grade: '고1', rank: '' }), /띠/);
+  await assert.rejects(api.auth.register({ joinCode: '0000', nickname: '어른높은', pin: '1234', grade: '성인', rank: '높은 노란띠' }), /띠/);
+  const m = await api.auth.register({ joinCode: '0000', nickname: '부테스트', pin: '1234', grade: '고1', cls: '아무거나', rank: '높은 노란띠' });
+  assert.equal(m.cls, '고등부');
+  assert.equal((await api.auth.updateProfile({ grade: '성인', rank: '노란띠' })).cls, '성인부');
+  await assert.rejects(api.auth.updateProfile({ grade: '중3', rank: '파랑' }), /띠/);
 });

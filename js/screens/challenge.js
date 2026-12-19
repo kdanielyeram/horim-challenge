@@ -15,7 +15,7 @@ export function registerChallenge() {
     render(el) {
       let tab = 'active';
       el.innerHTML = `${header({ title: '챌린지', right: '<button class="btn primary small" data-act="new">+ 만들기</button>' })}
-        <div class="seg" data-seg="tab"><span class="seg-pill"></span><button class="on" data-v="active">진행 중</button><button data-v="invited">받은 초대</button><button data-v="done">끝난 것</button></div>
+        <div class="seg" data-seg="tab"><span class="seg-pill"></span><button class="on" data-v="active">진행 중</button><button data-v="invited">받은 챌린지</button><button data-v="done">끝난 것</button></div>
         <div class="ch-list" style="margin-top:14px"></div>`;
       const list = el.querySelector('.ch-list');
       const seg = segControl(el.querySelector('[data-seg=tab]'), v => { tab = v; paint(); });
@@ -28,10 +28,10 @@ export function registerChallenge() {
           done: mine.filter(x => x.part.status === 'active' && isFinished(x, t)),
         };
         const inv = groups.invited.length;
-        el.querySelector('[data-v=invited]').textContent = inv ? `받은 초대 ${inv}` : '받은 초대';
+        el.querySelector('[data-v=invited]').textContent = inv ? `받은 챌린지 ${inv}` : '받은 챌린지';
         const rows = groups[tab];
         if (!rows.length) {
-          list.innerHTML = emptyState(tab === 'active' ? '진행 중인 챌린지가 없어요' : tab === 'invited' ? '받은 초대가 없어요' : '아직 끝난 챌린지가 없어요',
+          list.innerHTML = emptyState(tab === 'active' ? '진행 중인 챌린지가 없어요' : tab === 'invited' ? '받은 챌린지가 없어요' : '아직 끝난 챌린지가 없어요',
             tab === 'active' ? '오른쪽 위 + 만들기로 나에게, 친구에게 챌린지를 걸어 보세요' : '');
           return;
         }
@@ -67,7 +67,7 @@ export function registerChallenge() {
     render(el, params) {
       const classMode = !!params.classMode && isCoach();
       const key = classMode ? 'challenge-new-class' : 'challenge-new';
-      el.innerHTML = `${header({ title: classMode ? '반 전체에 챌린지 걸기' : '챌린지 만들기', back: true })}
+      el.innerHTML = `${header({ title: classMode ? '부 전체에 챌린지 걸기' : '챌린지 만들기', back: true })}
         <form class="ch-form" autocomplete="off" onsubmit="return false">
           <input type="hidden" name="category"><input type="hidden" name="group"><input type="hidden" name="exercise"><input type="hidden" name="side">
           <input type="hidden" name="unit"><input type="hidden" name="mode" value="daily"><input type="hidden" name="start" value="today">
@@ -86,7 +86,7 @@ export function registerChallenge() {
           <div class="sec-start hidden"><p class="step-title" style="margin-top:26px">4. 언제부터 · 누구와</p>
             <div class="seg" data-seg="start"><span class="seg-pill"></span><button type="button" class="on" data-v="today">오늘부터</button><button type="button" data-v="tomorrow">내일부터</button></div>
             <p class="tiny faint start-hint" style="margin:6px 2px 14px">지금 바로 시작해요.</p>
-            ${classMode ? `<div class="field"><span>어느 반에?</span><div class="chips">${['전체', ...CLASSES].map(c => `<button type="button" class="chip ${c === '전체' ? 'on' : ''}" data-cls="${c}">${c}</button>`).join('')}</div>
+            ${classMode ? `<div class="field"><span>어느 부에?</span><div class="chips">${['전체', ...CLASSES].map(c => `<button type="button" class="chip ${c === '전체' ? 'on' : ''}" data-cls="${c}">${c}</button>`).join('')}</div>
               <p class="tiny faint">받은 사람이 수락하면 시작돼요.</p></div>`
               : `<div class="seg" data-seg="who"><span class="seg-pill"></span><button type="button" class="on" data-v="me">나만</button><button type="button" data-v="pick">함께할 사람 고르기</button></div>
               <div class="people-box hidden" style="margin-top:10px"><input class="input" placeholder="닉네임 찾기" data-search style="margin-bottom:8px"><div class="people"></div>
@@ -241,7 +241,7 @@ export function registerChallenge() {
           draft.clear(key);
           router.markDirty(false);
           stamp(btn);
-          toast(classMode ? '반 전체에 챌린지를 걸었어요' : f('who').value === 'pick' ? `챌린지 시작! ${invite.size}명에게 걸었어요` : '챌린지 시작!');
+          toast(classMode ? '부 전체에 챌린지를 걸었어요' : f('who').value === 'pick' ? `챌린지 시작! ${invite.size}명에게 걸었어요` : '챌린지 시작!');
           changed();
           setTimeout(() => router.back(), 700);
         } catch (er) { btn.disabled = false; err.textContent = er.message; }

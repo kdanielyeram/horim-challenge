@@ -161,7 +161,7 @@ export function registerHome() {
             : `<p class="muted" style="padding:24px 0;text-align:center">이 날 기록이 아직 없어요.</p>`;
           stagger(body.querySelectorAll('.day-entry'));
         };
-        body.innerHTML = `<div class="seg" data-seg="f"><span class="seg-pill"></span><button class="on" data-v="all">전체</button><button data-v="cls">내 반</button><button data-v="me">나만</button></div><div class="day-list" style="margin-top:8px"></div>`;
+        body.innerHTML = `<div class="seg" data-seg="f"><span class="seg-pill"></span><button class="on" data-v="all">전체</button><button data-v="cls">내 부</button><button data-v="me">나만</button></div><div class="day-list" style="margin-top:8px"></div>`;
         sheet({ title: labelOf(day) + (labelOf(day).includes('/') ? '' : ` · ${Number(day.slice(5, 7))}/${Number(day.slice(8))}`), content: body });
         segControl(body.querySelector('[data-seg=f]'), v => { filter = v; paint(); });
         paint();
@@ -178,10 +178,10 @@ export function registerHome() {
         const order = [1, 0, 2].filter(i => top[i]);
         const area = $('.rank-area');
         area.innerHTML = rows.length ? `
+          ${myRow ? `<div class="rank-row rank-me"><span class="rk">${myRow.rank}<small>위</small></span>${avatar(state.me.nickname, 30)}<span>나</span><span class="muted small">${rankRange === 'day' ? '오늘' : rankRange === 'week' ? '이번 주' : '이번 달'}</span><span class="pt"><span data-count="${myRow.points}" data-me>0</span>점</span></div>` : ''}
           <div class="rank-top">${order.map(i => `<div class="podium p${i + 1}"><div class="medal">${medal[i]}</div>${avatar(memById.get(top[i].memberId)?.nickname, i === 0 ? 52 : 42)}
             <p class="nm">${esc(memById.get(top[i].memberId)?.nickname)}</p><p class="pt"><span data-count="${top[i].points}">0</span>점</p></div>`).join('')}</div>
-          <div class="card flat" style="padding:4px 12px">${rows.slice(3, 20).map(x => `<div class="rank-row"><span class="rk">${x.rank}</span>${avatar(memById.get(x.memberId)?.nickname, 30)}<span>${esc(memById.get(x.memberId)?.nickname)}</span><span class="tag">${esc(memById.get(x.memberId)?.cls)}</span><span class="pt">${x.points}점</span></div>`).join('') || '<p class="small muted" style="padding:10px 0">4위부터는 여기에 보여요</p>'}</div>
-          ${myRow ? `<div class="rank-row rank-me"><span class="rk">${myRow.rank}</span>${avatar(state.me.nickname, 30)}<span>나</span><span class="muted small">${rankRange === 'day' ? '오늘' : rankRange === 'week' ? '이번 주' : '이번 달'}</span><span class="pt"><span data-count="${myRow.points}" data-me>0</span>점</span></div>` : ''}`
+          <div class="card flat" style="padding:4px 12px">${rows.slice(3, 20).map(x => `<div class="rank-row${x.memberId === state.me.id ? ' is-me' : ''}"><span class="rk">${x.rank}</span>${avatar(memById.get(x.memberId)?.nickname, 30)}<span>${esc(memById.get(x.memberId)?.nickname)}</span><span class="tag">${esc(memById.get(x.memberId)?.cls)}</span><span class="pt">${x.points}점</span></div>`).join('') || '<p class="small muted" style="padding:10px 0">4위부터는 여기에 보여요</p>'}</div>`
           : emptyState('아직 순위가 없어요');
         area.querySelectorAll('[data-count]').forEach(s => {
           const k = s.hasAttribute('data-me') ? 'me' : s.closest('.podium')?.className;

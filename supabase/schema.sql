@@ -16,7 +16,7 @@ create table if not exists members (
   id uuid primary key default gen_random_uuid(),
   nickname text not null check (char_length(nickname) between 2 and 10),
   grade text not null check (grade in ('중3', '고1', '고2', '고3', '성인', '사범')),
-  cls text not null check (cls in ('입시반', '일반', '성인')),
+  cls text not null check (cls in ('중등부', '고등부', '성인부')),   -- '부'(학년에서 정해짐). 예전 이름이라 cls
   rank text not null default '' check (char_length(rank) <= 12),
   role text not null default 'member' check (role in ('member', 'coach')),
   status text not null default 'pending' check (status in ('pending', 'approved')),
@@ -26,6 +26,10 @@ create table if not exists members (
   created_at timestamptz not null default now()
 );
 create unique index if not exists members_nickname_uq on members (lower(nickname));
+-- 예전 '반'(입시반·일반·성인) → 학년에서 정해지는 '부'로 바꾼다. 여러 번 실행해도 괜찮다.
+alter table members drop constraint if exists members_cls_check;
+update members set cls = case when grade = '중3' then '중등부' when grade in ('고1', '고2', '고3') then '고등부' else '성인부' end where cls is distinct from (case when grade = '중3' then '중등부' when grade in ('고1', '고2', '고3') then '고등부' else '성인부' end);
+alter table members add constraint members_cls_check check (cls in ('중등부', '고등부', '성인부'));
 
 create table if not exists devices (
   auth_uid uuid primary key,
@@ -219,6 +223,15 @@ begin
   return false;
 end $$;
 
+-- 학년 → 부, 학년에 맞는 띠인지 (앱의 catalog.js 와 같은 목록)
+create or replace function _division(g text) returns text language sql immutable as
+$$ select case when g = '중3' then '중등부' when g in ('고1', '고2', '고3') then '고등부' else '성인부' end $$;
+create or replace function _belt_ok(g text, r text) returns boolean language sql immutable as $$
+  select coalesce(r = any (
+    case when _division(g) = '성인부' then array['흰띠', '노란띠', '초록띠', '파란띠', '빨간띠']
+         else array['흰띠', '높은 흰띠', '노란띠', '높은 노란띠', '초록띠', '높은 초록띠', '파란띠', '높은 파란띠', '빨간띠', '높은 빨간띠', '1품', '2품', '3품', '4품'] end
+    || array['1단', '2단', '3단', '4단', '5단', '6단', '7단', '8단', '9단']), false) $$;
+
 -- 가입 중 PIN 을 정하기 전에 닉네임(=로그인 아이디)이 비었는지 알려 준다. 가입 코드를 아는 사람만 물어볼 수 있다.
 create or replace function check_nickname(join_code text, nickname text) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 #variable_conflict use_variable
@@ -252,14 +265,14 @@ begin
   end if;
   if grade not in ('중3', '고1', '고2', '고3', '성인', '사범') then raise exception '현재는 중학교 3학년부터 참여할 수 있어요'; end if;
   if grade = '사범' and exists (select 1 from members) then raise exception '사범님도 먼저 성인으로 가입해 주세요. 다른 사범님이 "사범 지정"을 해 드려요'; end if;
-  if cls not in ('입시반', '일반', '성인') then raise exception '반을 골라 주세요'; end if;
+  if not _belt_ok(grade, trim(coalesce(rank, ''))) then raise exception '띠를 골라 주세요 (흰띠부터 단까지)'; end if;
   perform _check_pin(pin);
   if char_length(n) not between 2 and 10 then raise exception '닉네임은 2~10자로 정해 주세요'; end if;
   if exists (select 1 from members x where lower(x.nickname) = lower(n)) then raise exception '이미 쓰고 있는 닉네임이에요'; end if;
   perform pg_advisory_xact_lock(4242);
   first := not exists (select 1 from members);
   insert into members (nickname, grade, cls, rank, role, status, pin_hash)
-  values (n, grade, cls, left(coalesce(rank, ''), 12), case when first then 'coach' else 'member' end,
+  values (n, grade, _division(grade), trim(rank), case when first then 'coach' else 'member' end,
           case when first then 'approved' else 'pending' end, crypt(pin, gen_salt('bf', 8)))
   returning * into m;
   insert into devices (auth_uid, member_id) values (auth.uid(), m.id)
@@ -300,7 +313,7 @@ $$ select member_json(m) from members m where m.id = current_member_id() $$;
 
 create or replace function update_profile(p_nickname text default null, p_grade text default null, p_cls text default null, p_rank text default null)
 returns jsonb language plpgsql security definer set search_path = public, extensions as $$
-declare m members := _me(); n text;
+declare m members := _me(); n text; g text; r text;
 begin
   if p_nickname is not null then
     n := trim(p_nickname);
@@ -309,9 +322,12 @@ begin
   end if;
   if p_grade is not null and p_grade not in ('중3', '고1', '고2', '고3', '성인', '사범') then raise exception '학년을 골라 주세요'; end if;
   if p_grade = '사범' and m.role <> 'coach' and m.grade <> '사범' then raise exception '사범 학년은 사범님만 고를 수 있어요'; end if;
-  if p_cls is not null and p_cls not in ('입시반', '일반', '성인') then raise exception '반을 골라 주세요'; end if;
-  update members set nickname = coalesce(n, nickname), grade = coalesce(p_grade, grade), cls = coalesce(p_cls, cls),
-    rank = coalesce(left(p_rank, 12), rank) where id = m.id returning * into m;
+  g := coalesce(p_grade, m.grade);
+  r := coalesce(trim(p_rank), m.rank);
+  -- 띠를 바꾸거나 학년을 바꾸면 그 학년에 맞는 띠여야 한다 (예전 회원의 빈 띠는 학년만 바꿀 때 그대로 둔다)
+  if (p_rank is not null or (p_grade is not null and r <> '')) and not _belt_ok(g, r) then raise exception '띠를 다시 골라 주세요'; end if;
+  update members set nickname = coalesce(n, nickname), grade = g, cls = _division(g), rank = r
+  where id = m.id returning * into m;
   return member_json(m);
 end $$;
 

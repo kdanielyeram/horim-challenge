@@ -1,13 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CATALOG, GRADES, CLASSES, validateChallenge, describe, dailyAmount } from '../js/core/catalog.js';
+import { CATALOG, GRADES, CLASSES, validateChallenge, describe, dailyAmount, DIVISIONS, divisionOf, STUDENT_BELTS, ADULT_BELTS, beltsFor } from '../js/core/catalog.js';
 
 test('grades are exactly 중3 and up', () => {
   assert.deepEqual(GRADES, ['중3', '고1', '고2', '고3', '성인', '사범']);
   assert.ok(!GRADES.some(g => /중[12]|초/.test(g)));
 });
 
-test('classes', () => assert.deepEqual(CLASSES, ['입시반', '일반', '성인']));
+test('classes are divisions', () => assert.deepEqual(CLASSES, ['중등부', '고등부', '성인부']));
 
 test('poomsae lists', () => {
   const tkd = CATALOG.find(c => c.id === 'tkd');
@@ -69,4 +69,22 @@ test('review2: days must be a whole number from 1 to 100', () => {
   assert.equal(validateChallenge({ ...base, days: 7.5 }).field, 'days');
   assert.equal(validateChallenge({ ...base, days: 100 }).ok, true);
   assert.equal(validateChallenge({ mode: 'total', exercise: '옆차기', unit: 'reps', target: 300, endDate: 'x', days: 0 }).field, 'days');
+});
+
+test('division comes from grade', () => {
+  assert.deepEqual(DIVISIONS, ['중등부', '고등부', '성인부']);
+  assert.equal(divisionOf('중3'), '중등부');
+  assert.equal(divisionOf('고2'), '고등부');
+  assert.equal(divisionOf('성인'), '성인부');
+  assert.equal(divisionOf('사범'), '성인부');
+});
+
+test('belt lists: students get 높은 steps then 품·단, adults plain colors then 단', () => {
+  assert.deepEqual(STUDENT_BELTS.slice(0, 11), ['흰띠', '높은 흰띠', '노란띠', '높은 노란띠', '초록띠', '높은 초록띠', '파란띠', '높은 파란띠', '빨간띠', '높은 빨간띠', '1품']);
+  assert.ok(STUDENT_BELTS.includes('4품') && STUDENT_BELTS.includes('1단'));
+  assert.deepEqual(ADULT_BELTS.slice(0, 6), ['흰띠', '노란띠', '초록띠', '파란띠', '빨간띠', '1단']);
+  assert.ok(!ADULT_BELTS.some(b => b.startsWith('높은') || b.endsWith('품')));
+  assert.equal(beltsFor('고1'), STUDENT_BELTS);
+  assert.equal(beltsFor('성인'), ADULT_BELTS);
+  assert.ok(ADULT_BELTS.includes('9단'));
 });

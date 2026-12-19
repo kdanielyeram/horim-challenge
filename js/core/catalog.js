@@ -1,6 +1,16 @@
 // 운동 메뉴와 챌린지 검증·설명.
 export const GRADES = ['중3', '고1', '고2', '고3', '성인', '사범'];
-export const CLASSES = ['입시반', '일반', '성인'];
+// 반은 없다. 순위는 학년에서 정해지는 '부'로 나눈다 (데이터 이름은 예전처럼 cls).
+export const DIVISIONS = ['중등부', '고등부', '성인부'];
+export const CLASSES = DIVISIONS;
+export const divisionOf = grade => (grade === '중3' ? '중등부' : ['고1', '고2', '고3'].includes(grade) ? '고등부' : '성인부');
+
+// 띠: 유급자는 색마다 '높은' 단계가 있고(약 1년 6개월 뒤 1품), 성인부는 색 띠만 거쳐 단으로 간다.
+const COLORS = ['흰띠', '노란띠', '초록띠', '파란띠', '빨간띠'];
+const DAN = Array.from({ length: 9 }, (_, i) => `${i + 1}단`);
+export const STUDENT_BELTS = [...COLORS.flatMap(c => [c, `높은 ${c}`]), '1품', '2품', '3품', '4품', ...DAN];
+export const ADULT_BELTS = [...COLORS, ...DAN];
+export const beltsFor = grade => (divisionOf(grade) === '성인부' ? ADULT_BELTS : STUDENT_BELTS);
 
 export const UNITS = {
   reps: { label: '횟수 × 세트' },

@@ -114,7 +114,7 @@ test('review: withdraw clears the whole photo folder (hidden posts, orphans) and
 
 test('fix: register error in the result becomes a thrown error', async () => {
   const api = await createSupa({ client: fakeClient({}, { register: () => ({ error: '가입 코드가 맞지 않아요' }) }) });
-  await assert.rejects(api.auth.register({ joinCode: '1', nickname: '새싹', pin: '1234', grade: '고1', cls: '일반' }), /가입 코드/);
+  await assert.rejects(api.auth.register({ joinCode: '1', nickname: '새싹', pin: '1234', grade: '고1', cls: '일반', rank: '흰띠' }), /가입 코드/);
 });
 
 test('fix: range loads entries from 100 days back and asks the server for streak seeds', async () => {

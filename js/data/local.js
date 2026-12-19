@@ -1,6 +1,6 @@
 // localStorage 데모 백엔드. Supabase 백엔드(supa.js)와 같은 인터페이스.
 import { todayKST, startDateFor, canRecordOn, isLate, addDays } from '../core/dates.js';
-import { GRADES, CLASSES } from '../core/catalog.js';
+import { GRADES, divisionOf, beltsFor } from '../core/catalog.js';
 import { isDayComplete, activeDatesByMember, streakOf } from '../core/scoring.js';
 import { dailyAmount, MAX_ENTRY } from '../core/catalog.js';
 
@@ -97,12 +97,12 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         if (String(joinCode).trim() !== db.settings.joinCode) fail('가입 코드가 맞지 않아요');
         if (!GRADES.includes(grade)) fail('현재는 중학교 3학년부터 참여할 수 있어요');
         if (grade === '사범' && db.members.length) fail('사범님도 먼저 성인으로 가입해 주세요. 다른 사범님이 "사범 지정"을 해 드려요');
-        if (!CLASSES.includes(cls)) fail('반을 골라 주세요');
+        if (!beltsFor(grade).includes(String(rank || '').trim())) fail('띠를 골라 주세요 (흰띠부터 단까지)');
         checkPin(pin);
         const n = checkNick(db, nickname);
         const first = db.members.length === 0;
         const m = {
-          id: uid(), nickname: n, grade, cls, rank: String(rank || '').slice(0, 12),
+          id: uid(), nickname: n, grade, cls: divisionOf(grade), rank: String(rank).trim(),
           role: first ? 'coach' : 'member',
           status: first ? 'approved' : 'pending',
           pinHash: await hash(pin), failed: 0, lockedUntil: 0, createdAt: iso(),
@@ -136,9 +136,11 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         const db = load();
         const me = needMe(db);
         if (nickname != null) me.nickname = checkNick(db, nickname, me.id);
-        if (grade != null) { if (!GRADES.includes(grade)) fail('학년을 골라 주세요'); if (grade === '사범' && me.role !== 'coach' && me.grade !== '사범') fail('사범 학년은 사범님만 고를 수 있어요'); me.grade = grade; }
-        if (cls != null) { if (!CLASSES.includes(cls)) fail('반을 골라 주세요'); me.cls = cls; }
-        if (rank != null) me.rank = String(rank).slice(0, 12);
+        if (grade != null) { if (!GRADES.includes(grade)) fail('학년을 골라 주세요'); if (grade === '사범' && me.role !== 'coach' && me.grade !== '사범') fail('사범 학년은 사범님만 고를 수 있어요'); }
+        const g = grade ?? me.grade;
+        const r = rank != null ? String(rank).trim() : me.rank;
+        if ((rank != null || (grade != null && r)) && !beltsFor(g).includes(r)) fail('띠를 다시 골라 주세요');
+        Object.assign(me, { grade: g, cls: divisionOf(g), rank: r });
         save(db);
         return pub(me);
       },

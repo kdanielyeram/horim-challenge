@@ -122,7 +122,7 @@ export function registerCommunity() {
         <div class="section-title" style="margin-top:4px"><h2>사진 인증</h2><button class="link" data-act="grid">전체 보기 ›</button></div>
         <div class="proof-strip"></div>
         <div class="section-title"><h2>수련생 피드</h2></div>
-        <div class="chips scroll"><button class="chip on" data-f="all">전체</button><button class="chip" data-f="cls">내 반</button><button class="chip" data-f="coach">사범님 글</button></div>
+        <div class="chips scroll"><button class="chip on" data-f="all">전체</button><button class="chip" data-f="cls">내 부</button><button class="chip" data-f="coach">사범님 글</button></div>
         <button class="new-pill hidden" data-act="fresh">새 소식이 있어요 ↑</button>
         <div class="feed"></div><div class="feed-more small muted" style="text-align:center;padding:16px"></div>
         <button class="fab" data-act="write" aria-label="글쓰기">✎</button>`;

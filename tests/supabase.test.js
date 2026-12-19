@@ -45,19 +45,19 @@ test('join code is checkable from a device session, wrong code rejected', async 
   assert.equal(await rpc(U.stranger, 'check_join_code', { code: '0000' }), true);
   assert.equal(await rpc(U.stranger, 'check_join_code', { code: '1111' }), false);
   await rejects(rpc(null, 'check_join_code', { code: '0000' }), /permission denied/);
-  assert.match((await rpc(U.stranger, 'register', { join_code: '9999', nickname: '아무개', pin: '1234', grade: '고1', cls: '일반' })).error, /가입 코드/);
+  assert.match((await rpc(U.stranger, 'register', { join_code: '9999', nickname: '아무개', pin: '1234', grade: '고1', cls: '일반', rank: '흰띠' })).error, /가입 코드/);
 });
 
 test('first member becomes approved coach, next is pending', async () => {
-  const c = await rpc(U.coach, 'register', { join_code: '0000', nickname: '관장님', pin: '1234', grade: '사범', cls: '성인' });
+  const c = await rpc(U.coach, 'register', { join_code: '0000', nickname: '관장님', pin: '1234', grade: '사범', cls: '성인', rank: '1단' });
   assert.equal(c.role, 'coach'); assert.equal(c.status, 'approved');
-  const k = await rpc(U.kid, 'register', { join_code: '0000', nickname: '민준', pin: '1111', grade: '고1', cls: '입시반' });
+  const k = await rpc(U.kid, 'register', { join_code: '0000', nickname: '민준', pin: '1111', grade: '고1', cls: '입시반', rank: '흰띠' });
   assert.equal(k.role, 'member'); assert.equal(k.status, 'pending');
 });
 
 test('under-age grade and duplicate nickname are rejected', async () => {
-  await rejects(rpc(U.stranger, 'register', { join_code: '0000', nickname: '꼬마', pin: '1234', grade: '중1', cls: '일반' }), /중학교 3학년/);
-  await rejects(rpc(U.stranger, 'register', { join_code: '0000', nickname: '민준', pin: '1234', grade: '고1', cls: '일반' }), /이미 쓰고/);
+  await rejects(rpc(U.stranger, 'register', { join_code: '0000', nickname: '꼬마', pin: '1234', grade: '중1', cls: '일반', rank: '흰띠' }), /중학교 3학년/);
+  await rejects(rpc(U.stranger, 'register', { join_code: '0000', nickname: '민준', pin: '1234', grade: '고1', cls: '일반', rank: '흰띠' }), /이미 쓰고/);
 });
 
 test('pending member cannot read others or write', async () => {
@@ -164,7 +164,7 @@ test('review: NULL pin never logs in or changes PIN; NULL join code rejected', a
   assert.ok(r.error, 'NULL pin must not log in');
   assert.equal(await rpc(U.stranger, 'me'), null);
   await rejects(rpc(U.coach, 'change_pin', { old_pin: null, new_pin: '9999' }), /맞지 않아요/);
-  assert.match((await rpc(U.stranger, 'register', { join_code: null, nickname: '널코드', pin: '1234', grade: '고1', cls: '일반' })).error, /가입 코드/);
+  assert.match((await rpc(U.stranger, 'register', { join_code: null, nickname: '널코드', pin: '1234', grade: '고1', cls: '일반', rank: '흰띠' })).error, /가입 코드/);
 });
 
 test('review: challenge tag is reduced to safe typed fields', async () => {
@@ -178,7 +178,7 @@ test('review: challenge tag is reduced to safe typed fields', async () => {
 });
 
 test('review: approving a 사범-grade sign-up does not grant coach rights', async () => {
-  await rpc(U.kid, 'register', { join_code: '0000', nickname: '가짜사범', pin: '1234', grade: '성인', cls: '성인' });
+  await rpc(U.kid, 'register', { join_code: '0000', nickname: '가짜사범', pin: '1234', grade: '성인', cls: '성인', rank: '1단' });
   const [{ id }] = await as(U.coach, `select id from members where nickname = '가짜사범'`);
   await rpc(U.coach, 'admin_approve', { member_id: id, ok: true });
   const [m] = await as(U.coach, `select role from members where id = $1`, [id]);
@@ -193,7 +193,7 @@ const V = n => `00000000-0000-0000-0000-0000000001${String(n).padStart(2, '0')}`
 const today = async () => (await as(U.coach, 'select kst_today()::text as d'))[0].d;
 const dayOff = async n => (await as(U.coach, `select (kst_today() + ${n})::text as d`))[0].d;
 async function approvedMember(uid, nickname) {
-  const m = await rpc(uid, 'register', { join_code: '0000', nickname, pin: '2468', grade: '고2', cls: '일반' });
+  const m = await rpc(uid, 'register', { join_code: '0000', nickname, pin: '2468', grade: '고2', cls: '일반', rank: '흰띠' });
   await rpc(U.coach, 'admin_approve', { member_id: m.id, ok: true });
   return m.id;
 }
@@ -225,7 +225,7 @@ test('fix: join code guessing is throttled per device', async () => {
   await db.exec('delete from auth_fails');
   for (let i = 0; i < 10; i++) assert.equal(await rpc(V(5), 'check_join_code', { code: String(1000 + i) }), false);
   await rejects(rpc(V(5), 'check_join_code', { code: '0000' }), /너무 많이/);
-  assert.match((await rpc(V(5), 'register', { join_code: '0000', nickname: '추측꾼', pin: '1234', grade: '고1', cls: '일반' })).error, /너무 많이/);
+  assert.match((await rpc(V(5), 'register', { join_code: '0000', nickname: '추측꾼', pin: '1234', grade: '고1', cls: '일반', rank: '흰띠' })).error, /너무 많이/);
   assert.equal(await rpc(V(6), 'check_join_code', { code: '0000' }), true);
 });
 
@@ -314,7 +314,7 @@ test('review2: demoting a coach also drops the 사범 grade so the profile can s
 });
 
 test('review2: only the very first member may sign up as 사범', async () => {
-  await rejects(rpc(V(20), 'register', { join_code: '0000', nickname: '사범사칭', pin: '1234', grade: '사범', cls: '성인' }), /사범/);
+  await rejects(rpc(V(20), 'register', { join_code: '0000', nickname: '사범사칭', pin: '1234', grade: '사범', cls: '성인', rank: '1단' }), /사범/);
 });
 
 test('review2: changing a PIN logs out other phones; a coach reset logs out all of them', async () => {
@@ -364,4 +364,26 @@ test('nickname check before PIN: needs the join code, reports taken names', asyn
   assert.match((await rpc(U.stranger, 'check_nickname', { join_code: '9999', nickname: taken })).error, /가입 코드/);
   await rejects(rpc(null, 'check_nickname', { join_code: '0000', nickname: taken }), /permission denied/);
   await db.exec('delete from auth_fails');
+});
+
+test('division follows grade; belt is required and must fit the grade', async () => {
+  await db.exec('delete from auth_fails');
+  const uid = '00000000-0000-0000-0000-0000000000f1';
+  await rejects(rpc(uid, 'register', { join_code: '0000', nickname: '띠없음', pin: '1234', grade: '고1', cls: '', rank: '' }), /띠/);
+  await rejects(rpc(uid, 'register', { join_code: '0000', nickname: '어른높은', pin: '1234', grade: '성인', cls: '', rank: '높은 노란띠' }), /띠/);
+  const m = await rpc(uid, 'register', { join_code: '0000', nickname: '부테스트', pin: '1234', grade: '고1', cls: '아무거나', rank: '높은 노란띠' });
+  assert.equal(m.cls, '고등부');
+  const up = await rpc(uid, 'update_profile', { p_grade: '성인', p_rank: '노란띠' });
+  assert.equal(up.cls, '성인부');
+  await rejects(rpc(uid, 'update_profile', { p_grade: '중3', p_rank: '파랑' }), /띠/);
+  await rpc(uid, 'withdraw');
+});
+
+test('old 반 values are migrated to 부 when the schema runs again', async () => {
+  await db.exec(`alter table members drop constraint if exists members_cls_check`);
+  await db.exec(`update members set cls = '입시반' where grade like '고%'`);
+  await db.exec(SCHEMA);
+  await db.exec(`update settings set join_code = '0000'`);
+  const rows = (await db.query(`select distinct cls from members`)).rows.map(r => r.cls);
+  assert.ok(rows.every(c => ['중등부', '고등부', '성인부'].includes(c)), rows.join());
 });

@@ -73,3 +73,36 @@ test('closeOverlay by id removes that overlay', () => {
   nav.closeOverlay('x');
   assert.deepEqual(nav.state().overlays.map(o => o.id), ['y']);
 });
+
+test('back walks through previously visited tabs, then home with exit hint', () => {
+  const now = clock();
+  const nav = createNav({ now });
+  nav.switchTab('challenges');
+  nav.switchTab('record');
+  nav.switchTab('record');                     // 같은 탭을 다시 눌러도 기록이 늘지 않는다
+  assert.deepEqual(nav.back(), { action: 'to-tab', tab: 'challenges' });
+  assert.equal(nav.state().tab, 'challenges');
+  assert.deepEqual(nav.back(), { action: 'to-home', hint: true });   // 홈에 오면 "한 번 더 누르면 종료"
+  assert.equal(nav.state().tab, 'home');
+  now.adv(1000);
+  assert.equal(nav.back().action, 'exit');
+});
+
+test('home in the middle of tab history is revisited without exiting', () => {
+  const now = clock();
+  const nav = createNav({ now });
+  nav.switchTab('community');
+  nav.switchTab('home');
+  assert.deepEqual(nav.back(), { action: 'to-tab', tab: 'community' });
+  assert.deepEqual(nav.back(), { action: 'to-home', hint: true });
+  now.adv(2500);
+  assert.equal(nav.back().action, 'exit-hint');
+});
+
+test('tab history keeps at most 10 steps', () => {
+  const nav = createNav();
+  for (let i = 0; i < 30; i++) nav.switchTab(i % 2 ? 'record' : 'community');
+  let steps = 0;
+  while (nav.back().action === 'to-tab') steps++;
+  assert.ok(steps <= 10);
+});

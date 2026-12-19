@@ -37,7 +37,7 @@ before(async () => {
   await db.exec(SCHEMA);
   await db.exec(`update settings set join_code = '0000'`);
   await db.query(`select set_config('test.uid', $1, false)`, [UID]);
-  mid = (await db.query(`select register('0000', '사진왕', '1234', '고1', '일반') as r`)).rows[0].r.id;
+  mid = (await db.query(`select register('0000', '사진왕', '1234', '고1', '', '흰띠') as r`)).rows[0].r.id;
 });
 
 test('photos bucket is private, JPEG only, 3MB per file', async () => {

@@ -37,6 +37,11 @@ export function on(root, sel, type, fn) {
   });
 }
 
+// 띠 고르기(학년에 맞는 목록). 고른 띠가 새 목록에 없으면 비운다.
+export function beltOptions(belts, value = '') {
+  return `<option value="">띠를 골라 주세요</option>${belts.map(b => `<option value="${b}" ${b === value ? 'selected' : ''}>${b}</option>`).join('')}`;
+}
+
 export function emptyState(text, sub = '') {
   return `<div class="empty"><img src="assets/logo-black.png" alt="" class="empty-logo"><p>${text}</p>${sub ? `<p class="small faint">${sub}</p>` : ''}</div>`;
 }

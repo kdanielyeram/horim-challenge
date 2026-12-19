@@ -1,9 +1,9 @@
 // 첫 화면 · 가입(코드 → 안내 동의 → 프로필 → PIN) · 로그인 · 승인 대기
 import { api } from '../data/api.js';
 import { router } from '../ui/router.js';
-import { header, esc, on } from '../ui/dom.js';
+import { header, esc, on, beltOptions } from '../ui/dom.js';
 import { toast, haptic, spring, stamp } from '../ui/motion.js';
-import { GRADES, CLASSES } from '../core/catalog.js';
+import { GRADES, divisionOf, beltsFor } from '../core/catalog.js';
 import { state, refreshMe } from '../state.js';
 
 const join = { code: '', nickname: '', grade: '', cls: '', rank: '' };
@@ -132,8 +132,8 @@ export function registerOnboarding() {
         <ul class="consent-list card flat" style="padding:16px">
           <li><b>닉네임</b><span class="muted">친구들이 알아볼 이름 (실명 아니어도 돼요)</span></li>
           <li><b>PIN 4자리</b><span class="muted">내 기록을 지키는 비밀번호 (암호화해서 보관)</span></li>
-          <li><b>학년 · 반</b><span class="muted">중3부터 참여 가능, 순위를 반별로 보여줘요</span></li>
-          <li><b>급 · 단</b><span class="muted">품새 챌린지 추천용 (선택)</span></li>
+          <li><b>학년</b><span class="muted">중3부터 참여 가능, 중등부·고등부·성인부로 나눠 순위를 매겨요</span></li>
+          <li><b>띠 (급 · 품 · 단)</b><span class="muted">품새 챌린지 추천용 (필수)</span></li>
           <li><b>올린 글 · 사진</b><span class="muted">우리 도장 승인 회원에게만 보여요</span></li>
         </ul>
         <p class="small muted">실명, 전화번호, 생년월일은 받지 않아요. 설정에서 탈퇴하면 기록·글·사진이 모두 바로 지워져요.</p>
@@ -158,22 +158,30 @@ export function registerOnboarding() {
           <input class="input" name="nickname" maxlength="10" autocomplete="username" enterkeyhint="next" value="${esc(join.nickname)}" placeholder="친구들이 알아볼 이름"></label>
         <p class="tiny faint nick-help">로그인할 때 이 닉네임과 PIN을 써요. 같은 이름이 이미 있으면 '민준07'처럼 숫자나 글자를 붙여 주세요.</p>
         <div class="field"><span>학년</span>${chips('grade', GRADES.filter(g => g !== '사범'), join.grade)}
-          <p class="tiny faint">현재는 중학교 3학년부터 참여할 수 있어요.</p></div>
-        <div class="field"><span>반</span>${chips('cls', CLASSES, join.cls)}</div>
-        <label class="field"><span>급 · 단 (선택)</span>
-          <input class="input" name="rank" maxlength="12" value="${esc(join.rank)}" placeholder="예: 파란띠, 2품, 3단"></label>
+          <p class="tiny faint div-hint">${join.grade ? `${divisionOf(join.grade)} 순위에 들어가요.` : '현재는 중학교 3학년부터 참여할 수 있어요.'}</p></div>
+        <label class="field"><span>띠 (필수)</span>
+          <select class="input" name="rank" ${join.grade ? '' : 'disabled'}>${join.grade ? beltOptions(beltsFor(join.grade), join.rank) : '<option value="">학년을 먼저 골라 주세요</option>'}</select></label>
         <p class="err-text"></p><div class="grow-space"></div>
         <button class="btn primary block" data-act="next">다음</button></div>`;
       const err = el.querySelector('.err-text');
-      bindChips(el, (name, v) => { join[name] = v; if (name === 'grade' && v === '사범') { join.cls = '성인'; el.querySelectorAll('[data-name=cls] .chip').forEach(c => c.classList.toggle('on', c.dataset.v === '성인')); } });
+      const beltSel = el.querySelector('[name=rank]');
+      bindChips(el, (name, v) => {
+        join[name] = v;
+        if (name !== 'grade') return;
+        join.cls = divisionOf(v);
+        el.querySelector('.div-hint').textContent = `${join.cls} 순위에 들어가요.`;
+        const keep = beltsFor(v).includes(beltSel.value) ? beltSel.value : '';
+        beltSel.disabled = false;
+        beltSel.innerHTML = beltOptions(beltsFor(v), keep);
+      });
       el.querySelector('[data-act=back]').onclick = () => router.back();
       const nextBtn = el.querySelector('[data-act=next]');
       nextBtn.onclick = async () => {
         join.nickname = el.querySelector('[name=nickname]').value.trim();
-        join.rank = el.querySelector('[name=rank]').value.trim();
+        join.rank = beltSel.value;
         if (join.nickname.length < 2) return (err.textContent = '닉네임을 2자 이상 적어 주세요');
         if (!join.grade) return (err.textContent = '학년을 골라 주세요');
-        if (!join.cls) return (err.textContent = '반을 골라 주세요');
+        if (!join.rank) return (err.textContent = '띠를 골라 주세요');
         err.textContent = '';
         // PIN 을 두 번 누르기 전에 닉네임이 비었는지 먼저 확인한다
         nextBtn.disabled = true; nextBtn.textContent = '확인하는 중…';

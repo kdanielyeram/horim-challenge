@@ -13,9 +13,9 @@ export async function seed() {
   const now = Date.now();
   const iso = d => new Date(now - d * 86400e3 - Math.random() * 6 * 3600e3).toISOString();
   const id = () => crypto.randomUUID();
-  const people = [['민준', '고1', '입시반', '2품'], ['서연', '중3', '일반', '빨간띠'], ['지호', '고2', '입시반', '3품'], ['하린', '성인', '성인', '1단'], ['도윤', '고3', '입시반', '3단']]
+  const people = [['민준', '고1', '고등부', '2품'], ['서연', '중3', '중등부', '높은 빨간띠'], ['지호', '고2', '고등부', '3품'], ['하린', '성인', '성인부', '1단'], ['도윤', '고3', '고등부', '3단']]
     .map(([nickname, grade, cls, rank]) => ({ id: id(), nickname, grade, cls, rank, role: 'member', status: 'approved', pinHash: me.pinHash, failed: 0, lockedUntil: 0, createdAt: iso(12) }));
-  db.members.push(...people, { id: id(), nickname: '새싹', grade: '중3', cls: '일반', rank: '흰띠', role: 'member', status: 'pending', pinHash: me.pinHash, failed: 0, lockedUntil: 0, createdAt: iso(0) });
+  db.members.push(...people, { id: id(), nickname: '새싹', grade: '중3', cls: '중등부', rank: '흰띠', role: 'member', status: 'pending', pinHash: me.pinHash, failed: 0, lockedUntil: 0, createdAt: iso(0) });
   const all = [me, ...people];
   const chs = [
     { id: id(), title: '옆차기', category: 'tkd', exercise: '옆차기', side: 'both', unit: 'reps', mode: 'daily', perSet: 30, sets: 3, days: 14, createdBy: me.id, createdAt: iso(10) },
