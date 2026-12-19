@@ -1,0 +1,35 @@
+// 뒤로 가기 상태기계 (DOM 없음). 설계 8장 순서:
+// 시트/팝업 → 작성 중 확인 → 이전 화면 → 홈 탭 → 종료 안내(2초 안에 한 번 더 = 종료)
+export const EXIT_WINDOW_MS = 2000;
+
+export function createNav({ now = () => Date.now(), home = 'home' } = {}) {
+  let tab = home;
+  let stack = [];
+  let overlays = [];
+  let hintAt = -Infinity;
+
+  return {
+    state: () => ({ tab, stack: [...stack], overlays: [...overlays] }),
+    switchTab(t) { tab = t; stack = []; overlays = []; hintAt = -Infinity; },
+    push(screen) { stack.push({ dirty: false, ...screen }); hintAt = -Infinity; },
+    openOverlay(o) { overlays.push(o); },
+    closeOverlay(id) { overlays = overlays.filter(o => o.id !== id); },
+    setDirty(v) { if (stack.length) stack[stack.length - 1].dirty = !!v; },
+    top: () => stack[stack.length - 1] || null,
+    forceBack() { stack.pop(); },
+    back() {
+      if (overlays.length) { overlays.pop(); return { action: 'close-overlay' }; }
+      const top = stack[stack.length - 1];
+      if (top) {
+        if (top.dirty) return { action: 'confirm-leave' };
+        stack.pop();
+        return { action: 'pop' };
+      }
+      if (tab !== home) { tab = home; return { action: 'to-home' }; }
+      const t = now();
+      if (t - hintAt <= EXIT_WINDOW_MS) { hintAt = -Infinity; return { action: 'exit' }; }
+      hintAt = t;
+      return { action: 'exit-hint' };
+    },
+  };
+}
