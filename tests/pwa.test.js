@@ -1,0 +1,23 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync, readdirSync, statSync } from 'node:fs';
+
+const root = new URL('../', import.meta.url);
+const sw = readFileSync(new URL('sw.js', root), 'utf8');
+const shell = [...sw.matchAll(/'\.\/([^']+)'/g)].map(m => m[1]);
+
+test('every file in the offline cache list exists', () => {
+  for (const f of shell) assert.ok(existsSync(new URL(f, root)), `missing: ${f}`);
+});
+
+test('every app module is in the offline cache list', () => {
+  const walk = dir => readdirSync(new URL(dir, root)).flatMap(n => statSync(new URL(`${dir}/${n}`, root)).isDirectory() ? walk(`${dir}/${n}`) : [`${dir}/${n}`]);
+  const js = walk('js').filter(f => f.endsWith('.js') && !f.endsWith('demo-seed.js'));
+  for (const f of js) assert.ok(shell.includes(f), `not cached: ${f}`);
+});
+
+test('manifest icons exist and include a maskable one', () => {
+  const m = JSON.parse(readFileSync(new URL('manifest.webmanifest', root), 'utf8'));
+  for (const i of m.icons) assert.ok(existsSync(new URL(i.src, root)), i.src);
+  assert.ok(m.icons.some(i => i.purpose === 'maskable'));
+});
