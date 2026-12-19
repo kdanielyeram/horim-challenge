@@ -1,0 +1,42 @@
+// 작은 DOM 도우미.
+export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+export function el(html) {
+  const t = document.createElement('template');
+  t.innerHTML = html.trim();
+  return t.content.firstElementChild;
+}
+
+export function frag(html) {
+  const t = document.createElement('template');
+  t.innerHTML = html.trim();
+  return t.content;
+}
+
+const HUES = [228, 352, 30, 160, 270, 200, 12, 95];
+export function avatar(name = '?', size = 36) {
+  const n = String(name);
+  let h = 0;
+  for (const ch of n) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  const hue = HUES[h % HUES.length];
+  return `<span class="avatar" style="--s:${size}px;--h:${hue}" aria-hidden="true">${esc(n.slice(0, 1))}</span>`;
+}
+
+export function header({ title = '', back = false, right = '' } = {}) {
+  return `<header class="topbar ${back ? 'with-back' : ''}">
+    ${back ? '<button class="icon-btn back-btn" data-act="back" aria-label="뒤로">‹</button>' : ''}
+    <h1 class="topbar-title">${title}</h1>
+    <div class="topbar-right">${right}</div>
+  </header>`;
+}
+
+export function on(root, sel, type, fn) {
+  root.addEventListener(type, e => {
+    const t = e.target.closest(sel);
+    if (t && root.contains(t)) fn(e, t);
+  });
+}
+
+export function emptyState(text, sub = '') {
+  return `<div class="empty"><img src="assets/logo-black.png" alt="" class="empty-logo"><p>${text}</p>${sub ? `<p class="small faint">${sub}</p>` : ''}</div>`;
+}

@@ -1,0 +1,208 @@
+// nav 상태기계를 브라우저 history · 화면 DOM · 애니메이션에 연결.
+import { createNav } from '../core/nav.js';
+import { setOverlayHooks, confirm, toast, reduced } from './motion.js';
+
+const TABS = ['home', 'challenge', 'community', 'record', 'settings'];
+const defs = new Map();
+const nav = createNav();
+const overlayClosers = new Map();   // id → close(fromBack)
+let root, tabbar;
+let layers = [];                    // [{id, el, inst}] — 0번은 탭 루트
+let busy = Promise.resolve();
+let guardActivated = false;
+let depth = 0;                      // base 위로 쌓인 가드 수
+let hadInteraction = false;
+const listeners = new Set();
+
+export const router = {
+  register(id, def) { defs.set(id, def); },
+  start(tab = 'home') {
+    root = document.getElementById('screen-root');
+    tabbar = document.getElementById('tabbar');
+    tabbar.addEventListener('click', e => {
+      const b = e.target.closest('[data-tab]');
+      if (b) router.tab(b.dataset.tab);
+    });
+    setOverlayHooks({
+      open(id, close) { overlayClosers.set(id, close); nav.openOverlay({ id }); },
+      closed(id) { overlayClosers.delete(id); nav.closeOverlay(id); },
+    });
+    history.replaceState({ horim: 'base', i: 0 }, '');
+    pushGuard(false);
+    addEventListener('popstate', onPop);
+    addEventListener('pointerdown', () => {
+      hadInteraction = true;
+      if (!guardActivated) pushGuard(true);
+    }, { capture: true });
+    setupEdgeSwipe();
+    renderTab(tab, 'none');
+  },
+  tab(t) {
+    if (!TABS.includes(t)) return;
+    const s = nav.state();
+    if (s.tab === t && !s.stack.length) { layers[0]?.inst?.scrollTop?.(); scrollTop(layers[0]?.el); return; }
+    closeAllOverlays();
+    nav.switchTab(t);
+    queue(() => renderTab(t, 'fade'));
+  },
+  go(id, params = {}) {
+    nav.push({ id, params });
+    queue(() => pushLayer(id, params));
+  },
+  // 머리글의 ← 버튼: 하드웨어 뒤로 가기와 같은 규칙.
+  back() { handleBack(); },
+  markDirty(v) { nav.setDirty(v); },
+  refresh() { layers.forEach(l => l.inst?.refresh?.()); },
+  current: () => nav.state(),
+  onChange(f) { listeners.add(f); return () => listeners.delete(f); },
+  replaceRoot(tab) { closeAllOverlays(); nav.switchTab(tab); return queue(() => renderTab(tab, 'none')); },
+};
+
+function queue(fn) { busy = busy.then(fn).catch(e => console.error(e)); return busy; }
+
+function pushGuard(activated) {
+  depth += 1;
+  history.pushState({ horim: 'guard', i: depth }, '');
+  guardActivated = activated && hadInteraction;
+}
+
+function onPop(e) {
+  depth = e.state?.horim ? e.state.i : 0;
+  handleBack({ fromHistory: true });
+}
+
+async function handleBack({ fromHistory = false } = {}) {
+  const s = nav.state();
+  const topOverlay = s.overlays[s.overlays.length - 1];
+  const r = nav.back();
+  const keep = () => { if (fromHistory) pushGuard(false); };
+  switch (r.action) {
+    case 'close-overlay': {
+      keep();
+      const c = overlayClosers.get(topOverlay.id);
+      overlayClosers.delete(topOverlay.id);
+      c?.();
+      break;
+    }
+    case 'confirm-leave': {
+      keep();
+      const ok = await confirm({ title: '작성 중인 내용이 있어요', body: '나가도 임시 저장돼서 다시 들어오면 이어서 쓸 수 있어요.', ok: '나가기', cancel: '계속 쓰기' });
+      if (ok) { nav.forceBack(); queue(() => popLayer()); }
+      break;
+    }
+    case 'pop': keep(); queue(() => popLayer()); break;
+    case 'to-home': keep(); queue(() => renderTab('home', 'fade')); break;
+    case 'exit-hint': keep(); toast('한 번 더 누르면 앱이 종료돼요'); break;
+    case 'exit':
+      if (fromHistory) history.go(-(depth + 1));   // base 너머로 → 앱 종료
+      else toast('한 번 더 누르면 앱이 종료돼요');
+      break;
+  }
+}
+
+function closeAllOverlays() {
+  for (const [id, c] of [...overlayClosers]) { overlayClosers.delete(id); nav.closeOverlay(id); c(); }
+}
+
+function mount(id, params) {
+  const def = defs.get(id);
+  if (!def) throw new Error(`화면 없음: ${id}`);
+  const el = document.createElement('div');
+  el.className = `screen ${def.tabbar === false ? 'no-tabbar' : ''}`;
+  el.dataset.screen = id;
+  root.append(el);
+  const inst = def.render(el, params, router) || {};
+  return { id, el, inst, def };
+}
+
+function unmount(layer) {
+  layer.inst?.cleanup?.();
+  layer.el.remove();
+}
+
+function updateTabbar() {
+  const s = nav.state();
+  const top = layers[layers.length - 1];
+  const show = top && top.def.tabbar !== false;
+  tabbar.classList.toggle('hidden', !show);
+  tabbar.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === s.tab));
+  listeners.forEach(f => f(s));
+}
+
+async function renderTab(tab, mode) {
+  const old = layers;
+  layers = [];
+  const layer = mount(tab, {});
+  layers.push(layer);
+  updateTabbar();
+  if (mode === 'fade' && !reduced() && old.length) {
+    const outs = old.map(l => l.el.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, fill: 'forwards' }).finished);
+    layer.el.animate([{ opacity: 0, transform: 'translateY(10px)' }, { opacity: 1, transform: 'none' }],
+      { duration: 280, easing: 'cubic-bezier(.22,1,.36,1)' });
+    await Promise.all(outs);
+  }
+  old.forEach(unmount);
+}
+
+async function pushLayer(id, params) {
+  const under = layers[layers.length - 1];
+  const layer = mount(id, params);
+  layers.push(layer);
+  updateTabbar();
+  if (reduced()) { layer.el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150 }); return; }
+  const dur = 320, easing = 'cubic-bezier(.22,1,.36,1)';
+  layer.el.style.boxShadow = '-12px 0 32px rgba(0,0,0,.10)';
+  under?.el.animate([{ transform: 'none', filter: 'brightness(1)' }, { transform: 'translateX(-28%)', filter: 'brightness(.92)' }], { duration: dur, easing, fill: 'forwards' });
+  await layer.el.animate([{ transform: 'translateX(100%)' }, { transform: 'none' }], { duration: dur, easing }).finished;
+  layer.el.style.boxShadow = '';
+  if (under) under.el.style.visibility = 'hidden';
+}
+
+async function popLayer() {
+  if (layers.length < 2) return;
+  const top = layers.pop();
+  const under = layers[layers.length - 1];
+  under.el.style.visibility = '';
+  under.el.getAnimations().forEach(a => a.cancel());
+  updateTabbar();
+  under.inst?.refresh?.();
+  if (reduced()) { unmount(top); return; }
+  const dur = 280, easing = 'cubic-bezier(.32,.72,0,1)';
+  under.el.animate([{ transform: 'translateX(-28%)', filter: 'brightness(.92)' }, { transform: 'none', filter: 'brightness(1)' }], { duration: dur, easing });
+  const cur = new DOMMatrix(getComputedStyle(top.el).transform).m41 || 0;
+  await top.el.animate([{ transform: `translateX(${cur}px)` }, { transform: 'translateX(100%)' }], { duration: dur, easing, fill: 'forwards' }).finished;
+  unmount(top);
+}
+
+function scrollTop(el) { el?.scrollTo({ top: 0, behavior: reduced() ? 'auto' : 'smooth' }); }
+
+// 아이폰 홈 화면 앱에는 뒤로 버튼이 없어서, 왼쪽 끝에서 밀면 뒤로 가기.
+function setupEdgeSwipe() {
+  let sx = null, sy = 0, layer = null, dx = 0;
+  addEventListener('touchstart', e => {
+    const t = e.touches[0];
+    const appLeft = document.getElementById('app').getBoundingClientRect().left;
+    if (t.clientX - appLeft > 22 || layers.length < 2 || nav.state().overlays.length) return;
+    sx = t.clientX; sy = t.clientY; dx = 0; layer = layers[layers.length - 1];
+  }, { passive: true });
+  addEventListener('touchmove', e => {
+    if (sx == null) return;
+    const t = e.touches[0];
+    dx = Math.max(0, t.clientX - sx);
+    if (Math.abs(t.clientY - sy) > 40 && dx < 20) { sx = null; return; }
+    layer.el.style.transform = `translateX(${dx}px)`;
+  }, { passive: true });
+  addEventListener('touchend', () => {
+    if (sx == null) return;
+    sx = null;
+    const w = layer.el.offsetWidth;
+    if (dx > w * 0.33) {
+      if (nav.top()?.dirty) { layer.el.style.transform = ''; handleBack(); return; }
+      handleBack();
+    } else {
+      const from = dx;
+      layer.el.style.transform = '';
+      layer.el.animate([{ transform: `translateX(${from}px)` }, { transform: 'none' }], { duration: 200, easing: 'ease-out' });
+    }
+  });
+}

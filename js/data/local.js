@@ -1,0 +1,474 @@
+// localStorage 데모 백엔드. Supabase 백엔드(supa.js)와 같은 인터페이스.
+import { todayKST, startDateFor, canRecordOn, isLate, addDays } from '../core/dates.js';
+import { GRADES, CLASSES } from '../core/catalog.js';
+import { isDayComplete } from '../core/scoring.js';
+
+const DB_KEY = 'horim:db';
+const SESSION_KEY = 'horim:session';
+const LOCK_FAILS = 5;
+const LOCK_MS = 10 * 60e3;
+
+const fresh = () => ({
+  settings: { joinCode: '0000' },
+  members: [], challenges: [], parts: [], entries: [],
+  posts: [], photos: {}, cheers: [], comments: [], reports: [], notices: [], notifs: [],
+});
+
+export function createLocal({ storage = globalThis.localStorage, now = () => new Date() } = {}) {
+  const load = () => { try { return { ...fresh(), ...JSON.parse(storage.getItem(DB_KEY)) }; } catch { return fresh(); } };
+  const save = db => storage.setItem(DB_KEY, JSON.stringify(db));
+  const uid = () => globalThis.crypto.randomUUID();
+  const iso = () => now().toISOString();
+  const fail = msg => { throw new Error(msg); };
+  const hash = async pin => {
+    const buf = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(`horim:${pin}`));
+    return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+  };
+  const pub = m => m && ({ id: m.id, nickname: m.nickname, grade: m.grade, cls: m.cls, rank: m.rank, role: m.role, status: m.status, createdAt: m.createdAt });
+  const sessionId = () => storage.getItem(SESSION_KEY);
+  const meIn = db => db.members.find(m => m.id === sessionId()) || null;
+  const needMe = db => meIn(db) || fail('다시 로그인해 주세요');
+  const needApproved = db => { const me = needMe(db); if (me.status !== 'approved') fail('사범님 승인 후 이용할 수 있어요'); return me; };
+  const needCoach = db => { const me = needApproved(db); if (me.role !== 'coach') fail('사범님만 할 수 있어요'); return me; };
+  const notify = (db, memberId, kind, refId, fromId) => {
+    if (memberId === fromId) return;
+    db.notifs.push({ id: uid(), memberId, kind, refId, fromId, read: false, createdAt: iso() });
+  };
+  const checkPin = pin => { if (!/^\d{4}$/.test(String(pin))) fail('PIN은 숫자 4자리예요'); };
+  const checkNick = (db, nickname, selfId) => {
+    const n = String(nickname || '').trim();
+    if (n.length < 2 || n.length > 10) fail('닉네임은 2~10자로 정해 주세요');
+    if (db.members.some(m => m.id !== selfId && m.nickname.toLowerCase() === n.toLowerCase())) fail('이미 쓰고 있는 닉네임이에요');
+    return n;
+  };
+  const blobToDataUrl = async blob => {
+    const b = new Uint8Array(await blob.arrayBuffer());
+    let s = '';
+    for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+    return `data:${blob.type || 'image/jpeg'};base64,${globalThis.btoa(s)}`;
+  };
+  const postView = (db, p, me) => {
+    const author = db.members.find(m => m.id === p.memberId);
+    return {
+      id: p.id, text: p.text, challengeTag: p.challengeTag || null, createdAt: p.createdAt,
+      photos: p.photos.map(path => db.photos[path]).filter(Boolean),
+      author: pub(author),
+      cheers: db.cheers.filter(c => c.postId === p.id).length,
+      cheered: !!me && db.cheers.some(c => c.postId === p.id && c.memberId === me.id),
+      comments: db.comments.filter(c => c.postId === p.id).length,
+      mine: !!me && p.memberId === me.id,
+    };
+  };
+  const removeMemberData = (db, memberId) => {
+    const myPosts = db.posts.filter(p => p.memberId === memberId);
+    for (const p of myPosts) p.photos.forEach(path => delete db.photos[path]);
+    const postIds = new Set(myPosts.map(p => p.id));
+    const partIds = new Set(db.parts.filter(p => p.memberId === memberId).map(p => p.id));
+    db.posts = db.posts.filter(p => p.memberId !== memberId);
+    db.cheers = db.cheers.filter(c => c.memberId !== memberId && !postIds.has(c.postId));
+    db.comments = db.comments.filter(c => c.memberId !== memberId && !postIds.has(c.postId));
+    db.reports = db.reports.filter(r => r.memberId !== memberId && !postIds.has(r.postId));
+    db.entries = db.entries.filter(e => !partIds.has(e.participationId));
+    db.parts = db.parts.filter(p => p.memberId !== memberId);
+    db.notifs = db.notifs.filter(n => n.memberId !== memberId && n.fromId !== memberId);
+    db.members = db.members.filter(m => m.id !== memberId);
+  };
+  const dayDone = (db, part, ch, date) => {
+    const sum = db.entries.filter(e => e.participationId === part.id && e.date === date).reduce((s, e) => s + Number(e.amount), 0);
+    return ch.mode === 'daily' && isDayComplete(ch, sum);
+  };
+
+  const api = {
+    mode: 'demo',
+    auth: {
+      async register({ joinCode, nickname, pin, grade, cls, rank }) {
+        const db = load();
+        if (String(joinCode).trim() !== db.settings.joinCode) fail('가입 코드가 맞지 않아요');
+        if (!GRADES.includes(grade)) fail('현재는 중학교 3학년부터 참여할 수 있어요');
+        if (!CLASSES.includes(cls)) fail('반을 골라 주세요');
+        checkPin(pin);
+        const n = checkNick(db, nickname);
+        const first = db.members.length === 0;
+        const m = {
+          id: uid(), nickname: n, grade, cls, rank: String(rank || '').slice(0, 12),
+          role: first ? 'coach' : 'member',
+          status: first ? 'approved' : 'pending',
+          pinHash: await hash(pin), failed: 0, lockedUntil: 0, createdAt: iso(),
+        };
+        db.members.push(m);
+        save(db);
+        storage.setItem(SESSION_KEY, m.id);
+        return pub(m);
+      },
+      async login({ nickname, pin }) {
+        const db = load();
+        const m = db.members.find(x => x.nickname.toLowerCase() === String(nickname || '').trim().toLowerCase());
+        if (!m) fail('닉네임 또는 PIN이 맞지 않아요');
+        const t = now().getTime();
+        if (m.lockedUntil > t) fail('PIN을 5번 틀려서 10분 동안 잠겼어요. 잠시 뒤에 다시 해 주세요');
+        if (m.pinHash !== await hash(pin)) {
+          m.failed += 1;
+          if (m.failed >= LOCK_FAILS) { m.lockedUntil = t + LOCK_MS; m.failed = 0; save(db); fail('PIN을 5번 틀려서 10분 동안 잠겼어요. 잠시 뒤에 다시 해 주세요'); }
+          save(db);
+          fail(`닉네임 또는 PIN이 맞지 않아요 (${m.failed}/${LOCK_FAILS})`);
+        }
+        m.failed = 0; m.lockedUntil = 0;
+        save(db);
+        storage.setItem(SESSION_KEY, m.id);
+        return pub(m);
+      },
+      async logout() { storage.removeItem(SESSION_KEY); },
+      async me() { return pub(meIn(load())); },
+      async updateProfile({ nickname, grade, cls, rank }) {
+        const db = load();
+        const me = needMe(db);
+        if (nickname != null) me.nickname = checkNick(db, nickname, me.id);
+        if (grade != null) { if (!GRADES.includes(grade)) fail('학년을 골라 주세요'); if (grade === '사범' && me.role !== 'coach') fail('사범 학년은 사범님만 고를 수 있어요'); me.grade = grade; }
+        if (cls != null) { if (!CLASSES.includes(cls)) fail('반을 골라 주세요'); me.cls = cls; }
+        if (rank != null) me.rank = String(rank).slice(0, 12);
+        save(db);
+        return pub(me);
+      },
+      async changePin(oldPin, newPin) {
+        const db = load();
+        const me = needMe(db);
+        if (me.pinHash !== await hash(oldPin)) fail('지금 PIN이 맞지 않아요');
+        checkPin(newPin);
+        me.pinHash = await hash(newPin);
+        save(db);
+      },
+      async withdraw() {
+        const db = load();
+        const me = needMe(db);
+        removeMemberData(db, me.id);
+        save(db);
+        storage.removeItem(SESSION_KEY);
+      },
+    },
+
+    members: {
+      async list({ status } = {}) {
+        const db = load();
+        needMe(db);
+        return db.members.filter(m => !status || m.status === status).map(pub);
+      },
+    },
+
+    challenges: {
+      async create(ch, { inviteIds = [], startOption = 'today', joinSelf = true } = {}) {
+        const db = load();
+        const me = needApproved(db);
+        const c = { ...ch, id: uid(), createdBy: me.id, createdAt: iso() };
+        if (c.mode === 'total' && !c.endDate) c.endDate = addDays(startDateFor(startOption, now()), (c.days || 7) - 1);
+        db.challenges.push(c);
+        if (joinSelf) db.parts.push({ id: uid(), challengeId: c.id, memberId: me.id, status: 'active', startDate: startDateFor(startOption, now()), invitedBy: null });
+        for (const mid of new Set(inviteIds)) {
+          if (mid === me.id || !db.members.some(m => m.id === mid && m.status === 'approved')) continue;
+          const p = { id: uid(), challengeId: c.id, memberId: mid, status: 'invited', startDate: null, invitedBy: me.id };
+          db.parts.push(p);
+          notify(db, mid, 'invite', p.id, me.id);
+        }
+        save(db);
+        return c;
+      },
+      async myParticipations() {
+        const db = load();
+        const me = needMe(db);
+        return db.parts.filter(p => p.memberId === me.id).map(part => {
+          const ch = db.challenges.find(c => c.id === part.challengeId);
+          const inviter = pub(db.members.find(m => m.id === part.invitedBy));
+          const entries = db.entries.filter(e => e.participationId === part.id);
+          const others = db.parts.filter(p => p.challengeId === ch.id && p.memberId !== me.id && p.status !== 'declined')
+            .map(p => pub(db.members.find(m => m.id === p.memberId))).filter(Boolean);
+          return { part, ch, inviter, entries, others };
+        }).filter(x => x.ch);
+      },
+      async respond(partId, accept, startOption = 'today') {
+        const db = load();
+        const me = needApproved(db);
+        const p = db.parts.find(x => x.id === partId && x.memberId === me.id);
+        if (!p || p.status !== 'invited') fail('이미 처리한 챌린지예요');
+        p.status = accept ? 'active' : 'declined';
+        p.startDate = accept ? startDateFor(startOption, now()) : null;
+        const ch = db.challenges.find(c => c.id === p.challengeId);
+        if (accept && ch.mode === 'total' && ch.endDate && ch.endDate < p.startDate) ch.endDate = addDays(p.startDate, (ch.days || 7) - 1);
+        save(db);
+        return p;
+      },
+      async leave(partId) {
+        const db = load();
+        const me = needMe(db);
+        const p = db.parts.find(x => x.id === partId && x.memberId === me.id);
+        if (!p) fail('챌린지를 찾을 수 없어요');
+        db.entries = db.entries.filter(e => e.participationId !== p.id);
+        db.parts = db.parts.filter(x => x.id !== p.id);
+        save(db);
+      },
+    },
+
+    entries: {
+      async add({ partId, date, amount, memo = '' }) {
+        const db = load();
+        const me = needApproved(db);
+        const part = db.parts.find(p => p.id === partId && p.memberId === me.id);
+        if (!part || part.status !== 'active') fail('진행 중인 챌린지가 아니에요');
+        const ch = db.challenges.find(c => c.id === part.challengeId);
+        if (!canRecordOn(date, now())) fail('최근 7일까지만 기록할 수 있어요');
+        if (date < part.startDate) fail('아직 시작 전인 챌린지예요');
+        if (dayDone(db, part, ch, date)) fail('이미 완료한 날이에요');
+        const n = Number(amount);
+        if (!(n > 0)) fail('숫자를 적어 주세요');
+        const e = { id: uid(), participationId: part.id, memberId: me.id, date, amount: n, memo: String(memo).slice(0, 80), late: isLate(date, now()), createdAt: iso() };
+        db.entries.push(e);
+        save(db);
+        return e;
+      },
+      async remove(entryId) {
+        const db = load();
+        const me = needMe(db);
+        const e = db.entries.find(x => x.id === entryId);
+        if (!e || e.memberId !== me.id) fail('본인 기록만 지울 수 있어요');
+        if (e.createdAt.slice(0, 10) && todayKST(new Date(e.createdAt)) !== todayKST(now())) fail('기록한 당일에만 취소할 수 있어요');
+        db.entries = db.entries.filter(x => x.id !== entryId);
+        save(db);
+      },
+      async range({ from, to }) {
+        const db = load();
+        needMe(db);
+        const lo = addDays(from, -60);
+        const members = db.members.filter(m => m.status === 'approved').map(pub);
+        const ids = new Set(members.map(m => m.id));
+        const parts = db.parts.filter(p => ids.has(p.memberId) && p.status !== 'invited' && p.status !== 'declined');
+        const partIds = new Set(parts.map(p => p.id));
+        const entries = db.entries.filter(e => partIds.has(e.participationId) && e.date >= lo && e.date <= to);
+        const chIds = new Set(parts.map(p => p.challengeId));
+        return { members, parts, entries, challenges: db.challenges.filter(c => chIds.has(c.id)) };
+      },
+    },
+
+    posts: {
+      async create({ text = '', photos = [], challengeTag = null }) {
+        const db = load();
+        const me = needApproved(db);
+        const t = String(text).trim();
+        if (!t && !photos.length) fail('글이나 사진을 넣어 주세요');
+        if (photos.length > 4) fail('사진은 4장까지 올릴 수 있어요');
+        const paths = [];
+        for (const b of photos) {
+          const path = `${me.id}/${uid()}.jpg`;
+          db.photos[path] = await blobToDataUrl(b);
+          paths.push(path);
+        }
+        const p = { id: uid(), memberId: me.id, text: t.slice(0, 1000), photos: paths, challengeTag, createdAt: iso(), hidden: false };
+        db.posts.push(p);
+        save(db);
+        return postView(db, p, me);
+      },
+      async feed({ filter = 'all', before = null, limit = 20 } = {}) {
+        const db = load();
+        const me = needApproved(db);
+        const byId = new Map(db.members.map(m => [m.id, m]));
+        return db.posts
+          .filter(p => !p.hidden && byId.has(p.memberId))
+          .filter(p => filter === 'all' || (filter === 'cls' ? byId.get(p.memberId).cls === me.cls : byId.get(p.memberId).role === 'coach'))
+          .filter(p => !before || p.createdAt < before)
+          .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : db.posts.indexOf(b) - db.posts.indexOf(a)))
+          .slice(0, limit)
+          .map(p => postView(db, p, me));
+      },
+      async photoFeed({ before = null, limit = 30 } = {}) {
+        const db = load();
+        const me = needApproved(db);
+        const ok = new Set(db.members.map(m => m.id));
+        return db.posts
+          .filter(p => !p.hidden && p.photos.length && ok.has(p.memberId))
+          .filter(p => !before || p.createdAt < before)
+          .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : db.posts.indexOf(b) - db.posts.indexOf(a)))
+          .slice(0, limit)
+          .map(p => postView(db, p, me));
+      },
+      async get(postId) {
+        const db = load();
+        const me = needApproved(db);
+        const p = db.posts.find(x => x.id === postId && !x.hidden);
+        if (!p) fail('글을 찾을 수 없어요');
+        return postView(db, p, me);
+      },
+      async update(postId, { text }) {
+        const db = load();
+        const me = needApproved(db);
+        const p = db.posts.find(x => x.id === postId);
+        if (!p || p.memberId !== me.id) fail('본인 글만 고칠 수 있어요');
+        p.text = String(text).trim().slice(0, 1000);
+        save(db);
+        return postView(db, p, me);
+      },
+      async cheer(postId, on) {
+        const db = load();
+        const me = needApproved(db);
+        const p = db.posts.find(x => x.id === postId);
+        if (!p) fail('글을 찾을 수 없어요');
+        const has = db.cheers.some(c => c.postId === postId && c.memberId === me.id);
+        if (on && !has) { db.cheers.push({ postId, memberId: me.id, createdAt: iso() }); notify(db, p.memberId, 'cheer', postId, me.id); }
+        if (!on && has) db.cheers = db.cheers.filter(c => !(c.postId === postId && c.memberId === me.id));
+        save(db);
+      },
+      async comments(postId) {
+        const db = load();
+        needApproved(db);
+        return db.comments.filter(c => c.postId === postId)
+          .map(c => ({ ...c, author: pub(db.members.find(m => m.id === c.memberId)) }))
+          .filter(c => c.author);
+      },
+      async comment(postId, text) {
+        const db = load();
+        const me = needApproved(db);
+        const p = db.posts.find(x => x.id === postId);
+        if (!p) fail('글을 찾을 수 없어요');
+        const t = String(text).trim();
+        if (!t) fail('댓글을 적어 주세요');
+        const c = { id: uid(), postId, memberId: me.id, text: t.slice(0, 300), createdAt: iso() };
+        db.comments.push(c);
+        notify(db, p.memberId, 'comment', postId, me.id);
+        save(db);
+        return { ...c, author: pub(me) };
+      },
+      async removeComment(commentId) {
+        const db = load();
+        const me = needApproved(db);
+        const c = db.comments.find(x => x.id === commentId);
+        if (!c || (c.memberId !== me.id && me.role !== 'coach')) fail('본인 댓글만 지울 수 있어요');
+        db.comments = db.comments.filter(x => x.id !== commentId);
+        save(db);
+      },
+      async remove(postId) {
+        const db = load();
+        const me = needApproved(db);
+        const p = db.posts.find(x => x.id === postId);
+        if (!p) fail('글을 찾을 수 없어요');
+        if (p.memberId !== me.id && me.role !== 'coach') fail('본인 글만 지울 수 있어요');
+        p.photos.forEach(path => delete db.photos[path]);
+        db.posts = db.posts.filter(x => x.id !== postId);
+        db.cheers = db.cheers.filter(c => c.postId !== postId);
+        db.comments = db.comments.filter(c => c.postId !== postId);
+        save(db);
+      },
+      async report(postId, reason = '') {
+        const db = load();
+        const me = needApproved(db);
+        if (!db.reports.some(r => r.postId === postId && r.memberId === me.id)) db.reports.push({ id: uid(), postId, memberId: me.id, reason, createdAt: iso() });
+        save(db);
+      },
+      photoUrl: async url => url,
+    },
+
+    notices: {
+      async list() {
+        const db = load();
+        needMe(db);
+        return [...db.notices].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+      },
+      async create(text) {
+        const db = load();
+        const me = needCoach(db);
+        const n = { id: uid(), text: String(text).trim().slice(0, 300), memberId: me.id, createdAt: iso() };
+        if (!n.text) fail('공지 내용을 적어 주세요');
+        db.notices.push(n);
+        save(db);
+        return n;
+      },
+      async remove(id) {
+        const db = load();
+        needCoach(db);
+        db.notices = db.notices.filter(n => n.id !== id);
+        save(db);
+      },
+    },
+
+    notifs: {
+      async list() {
+        const db = load();
+        const me = needMe(db);
+        return db.notifs.filter(n => n.memberId === me.id)
+          .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+          .map(n => ({ ...n, from: pub(db.members.find(m => m.id === n.fromId)) }));
+      },
+      async markRead() {
+        const db = load();
+        const me = needMe(db);
+        db.notifs.forEach(n => { if (n.memberId === me.id) n.read = true; });
+        save(db);
+      },
+    },
+
+    admin: {
+      async approve(memberId, ok) {
+        const db = load();
+        needCoach(db);
+        const m = db.members.find(x => x.id === memberId);
+        if (!m) fail('회원을 찾을 수 없어요');
+        if (ok) { m.status = 'approved'; if (m.grade === '사범') m.role = 'coach'; } else removeMemberData(db, memberId);
+        save(db);
+      },
+      async resetPin(memberId, newPin) {
+        const db = load();
+        needCoach(db);
+        checkPin(newPin);
+        const m = db.members.find(x => x.id === memberId);
+        if (!m) fail('회원을 찾을 수 없어요');
+        m.pinHash = await hash(newPin); m.failed = 0; m.lockedUntil = 0;
+        save(db);
+      },
+      async removeMember(memberId) {
+        const db = load();
+        const me = needCoach(db);
+        if (memberId === me.id) fail('본인은 설정에서 탈퇴해 주세요');
+        removeMemberData(db, memberId);
+        save(db);
+      },
+      async getJoinCode() { const db = load(); needCoach(db); return db.settings.joinCode; },
+      async setJoinCode(code) {
+        const db = load();
+        needCoach(db);
+        const c = String(code).trim();
+        if (c.length < 4 || c.length > 12) fail('가입 코드는 4~12자로 정해 주세요');
+        db.settings.joinCode = c;
+        save(db);
+      },
+      async todayStatus() {
+        const db = load();
+        needCoach(db);
+        const t = todayKST(now());
+        return db.members.filter(m => m.status === 'approved').map(m => {
+          const partIds = new Set(db.parts.filter(p => p.memberId === m.id && p.status === 'active').map(p => p.id));
+          return { member: pub(m), done: db.entries.some(e => partIds.has(e.participationId) && e.date === t), active: partIds.size };
+        });
+      },
+      async hidePost(postId) {
+        const db = load();
+        needCoach(db);
+        const p = db.posts.find(x => x.id === postId);
+        if (p) p.hidden = true;
+        save(db);
+      },
+      async reports() {
+        const db = load();
+        needCoach(db);
+        return db.reports.map(r => ({ ...r, post: db.posts.find(p => p.id === r.postId) })).filter(r => r.post && !r.post.hidden);
+      },
+      async challengeClass(ch, cls, startOption = 'today') {
+        const db = load();
+        const me = needCoach(db);
+        const ids = db.members.filter(m => m.status === 'approved' && m.id !== me.id && (cls === '전체' || m.cls === cls)).map(m => m.id);
+        return api.challenges.create(ch, { inviteIds: ids, startOption, joinSelf: false });
+      },
+    },
+
+    // 테스트·데모 전용
+    async _debugSetStart(partId, date) { const db = load(); const p = db.parts.find(x => x.id === partId); p.startDate = date; save(db); },
+    _load: load,
+    _save: save,
+    _session: id => storage.setItem(SESSION_KEY, id),
+  };
+  return api;
+}
