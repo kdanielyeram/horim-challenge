@@ -757,6 +757,9 @@ create policy r_notifs on notifications for select to authenticated using (membe
 drop policy if exists r_feedback on feedback;
 create policy r_feedback on feedback for select to authenticated using (is_coach());
 
+-- 서버 설정 버전 (앱의 js/version.js SCHEMA_VERSION 과 같아야 한다). 낮으면 앱이 사범님께 이 파일을 다시 실행하라고 알려 준다.
+create or replace function schema_version() returns int language sql immutable as $$ select 19 $$;
+
 revoke all on all functions in schema public from public, anon;
 grant execute on all functions in schema public to authenticated;
 -- 내부 도우미(_로 시작)는 다른 함수 안에서만 쓴다

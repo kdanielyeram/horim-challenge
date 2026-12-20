@@ -113,6 +113,8 @@ export async function createSupa({ url, key, client } = {}) {
 
   const api = {
     mode: 'server',
+    // 서버 설정 버전. 함수가 아예 없으면(아주 예전 설정) 0
+    serverVersion: () => call('schema_version').then(Number).catch(() => 0),
     feedback: {
       send: text => call('send_feedback', { p_text: String(text || '') }),
       async list() {

@@ -8,6 +8,20 @@ import { changed } from './screens/shared.js';
 import { showOffline } from './ui/offline.js';
 import { syncBarColor, watchBarColor } from './ui/theme.js';
 import { setupPullToRefresh } from './ui/pull.js';
+import { toast } from './ui/motion.js';
+import { backLog } from './ui/router.js';
+
+// 안전망: 어디선가 예상 못 한 오류가 나도 '눌렀는데 아무 일도 없는' 화면이 되지 않게 알려 준다
+let lastOops = 0;
+const oops = (what, err) => {
+  const msg = String(err?.message || err || '');
+  backLog.add(`오류(${what}): ${msg.slice(0, 120)}`);
+  if (Date.now() - lastOops < 4000) return;
+  lastOops = Date.now();
+  toast(!navigator.onLine || /fetch|network|Failed to fetch|Load failed/i.test(msg) ? '인터넷 연결을 확인하고 다시 해 주세요' : '잠깐 문제가 생겼어요. 다시 한 번 해 주세요');
+};
+addEventListener('unhandledrejection', e => oops('처리 안 됨', e.reason));
+addEventListener('error', e => { if (e.error) oops('스크립트', e.error); });
 
 const theme = localStorage.getItem('horim:theme');
 if (theme && theme !== 'system') document.documentElement.dataset.theme = theme;

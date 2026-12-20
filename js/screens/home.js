@@ -7,7 +7,8 @@ import { todayKST, addDays, monthRange, weekRange, monthGrid, labelOf, timeKST }
 import { describe, goalText, dailyAmount, fmtAmount, CLASSES } from '../core/catalog.js';
 import { leaderboard, streakOf, activeDatesByMember, completedDates, seedFor } from '../core/scoring.js';
 import { unreadNotices, noticeTitle } from './board.js';
-import { state } from '../state.js';
+import { state, isCoach } from '../state.js';
+import { SCHEMA_VERSION } from '../version.js';
 import { bus, isActiveOn, doneOn, progressHTML, catIcon, openRecord, openInvite, segControl } from './shared.js';
 
 const PAW = '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="16" rx="5" ry="4.2"/><circle cx="6" cy="10.5" r="2.1"/><circle cx="18" cy="10.5" r="2.1"/><circle cx="9.3" cy="6.6" r="2"/><circle cx="14.7" cy="6.6" r="2"/></svg>';
@@ -55,16 +56,18 @@ export function registerHome() {
       };
 
       const paintBanners = async () => {
-        const [notices] = await Promise.all([api.notices.list()]);
+        // 사범님만: 서버 설정이 앱보다 예전이면 맨 위에 알린다 (기록·커뮤니티 같은 새 기능이 서버에서 막히기 전에)
+        const [notices, sv] = await Promise.all([api.notices.list(), isCoach() ? api.serverVersion() : SCHEMA_VERSION]);
         $('.nb-dot').classList.toggle('hidden', !unreadNotices(notices));
         const invites = mine.filter(x => x.part.status === 'invited');
         const box = $('.banners');
-        box.innerHTML = `${notices[0] ? `<button class="banner notice press" data-act="notice"><span>📢</span><span class="grow">${notices[0].pinned ? '📌 ' : ''}${esc(noticeTitle(notices[0]))}</span><span class="faint">›</span></button>` : ''}
+        box.innerHTML = `${sv < SCHEMA_VERSION ? '<button class="banner warn press" data-act="server"><span>⚠️</span><span class="grow"><b>서버 설정 업데이트가 필요해요</b> · 눌러서 방법 보기</span><span class="faint">›</span></button>' : ''}${notices[0] ? `<button class="banner notice press" data-act="notice"><span>📢</span><span class="grow">${notices[0].pinned ? '📌 ' : ''}${esc(noticeTitle(notices[0]))}</span><span class="faint">›</span></button>` : ''}
           ${invites.length ? `<button class="banner invite press" data-act="invites"><span>🥋</span><span class="grow"><b>${esc(invites[0].inviter?.nickname || '')}</b>님${invites.length > 1 ? ` 외 ${invites.length - 1}명이 건 챌린지` : '이 건 챌린지가'} 수락을 기다려요</span><span class="faint">›</span></button>` : ''}`;
         box.onclick = e => {
           const b = e.target.closest('[data-act]');
           if (!b) return;
-          if (b.dataset.act === 'notice') router.go('notice', { id: notices[0].id });
+          if (b.dataset.act === 'server') openServerHelp(sv);
+          else if (b.dataset.act === 'notice') router.go('notice', { id: notices[0].id });
           else openInvite(invites[0], refresh);
         };
       };
@@ -276,4 +279,17 @@ export function registerHome() {
       return { refresh, cleanup: () => bus.removeEventListener('changed', onChange) };
     },
   });
+}
+
+// 서버 설정 업데이트 방법 (사범님용)
+function openServerHelp(sv) {
+  const body = document.createElement('div');
+  body.innerHTML = `<p class="small muted">앱은 새 버전인데 서버 설정은 예전 그대로예요 (서버 ${sv || '예전'} · 앱 ${SCHEMA_VERSION}). 이대로면 수련생들의 운동 기록·커뮤니티·피드백 같은 새 기능이 오류가 나요.</p>
+    <ol class="small" style="margin:14px 0 0;padding-left:20px;line-height:1.9">
+      <li>컴퓨터에서 Supabase 프로젝트 → <b>SQL Editor</b> 열기</li>
+      <li>앱 폴더의 <b>supabase/schema.sql</b> 파일 내용을 전부 복사해 붙여 넣기 (⌘A → ⌘V)</li>
+      <li><b>Run</b> 누르기 → 끝나면 이 앱을 당겨서 새로고침</li>
+    </ol>
+    <p class="tiny faint" style="margin-top:12px">여러 번 실행해도 기존 회원·기록은 그대로 남아요. 이 안내는 사범님께만 보여요.</p>`;
+  sheet({ title: '서버 설정 업데이트', content: body });
 }

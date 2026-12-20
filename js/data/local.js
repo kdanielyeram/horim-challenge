@@ -1,5 +1,6 @@
 // localStorage 데모 백엔드. Supabase 백엔드(supa.js)와 같은 인터페이스.
 import { todayKST, startDateFor, canRecordOn, isLate, addDays } from '../core/dates.js';
+import { SCHEMA_VERSION } from '../version.js';
 import { GRADES, divisionOf, beltsFor, NOTICE_KINDS, feedMatch, workoutKind, WORKOUT_MAX } from '../core/catalog.js';
 import { isDayComplete, activeDatesByMember, streakOf } from '../core/scoring.js';
 import { dailyAmount, MAX_ENTRY } from '../core/catalog.js';
@@ -84,6 +85,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
 
   const api = {
     mode: 'demo',
+    serverVersion: async () => SCHEMA_VERSION,   // 데모는 서버가 없어서 늘 최신
     auth: {
       async checkJoinCode(code) { return String(code).trim() === load().settings.joinCode; },
       async checkNickname({ joinCode, nickname }) {

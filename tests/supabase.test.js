@@ -441,3 +441,9 @@ test('log_workout keeps sub-exercises; feedback is readable by coaches only', as
   assert.deepEqual(rows.map(x => x.text), ['좋아요']);
   assert.equal((await as(U.stranger, 'select text from feedback')).length, 0);   // 회원이 아니면 안 보임
 });
+
+// 앱이 기대하는 서버 설정 버전과 schema.sql 이 맞아야 한다 (안 맞으면 사범님 홈에 '서버 업데이트 필요' 안내)
+test('server reports the schema version the app expects', async () => {
+  const { SCHEMA_VERSION } = await import('../js/version.js');
+  assert.equal(await rpc(U.coach, 'schema_version'), SCHEMA_VERSION);
+});

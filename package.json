@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/"
+    "test": "node --test tests/",
+    "check": "node tests/e2e/check.mjs",
+    "verify": "npm test && npm run check"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.6.3",

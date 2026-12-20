@@ -467,3 +467,9 @@ test('feedback: students send, only coaches read and clear it', async () => {
   await api.feedback.remove(f.id);
   assert.equal((await api.feedback.list()).length, 0);
 });
+
+test('demo mode is always up to date with the app (no server to update)', async () => {
+  const { SCHEMA_VERSION } = await import('../js/version.js');
+  const api = createLocal({ storage: memStorage(), now: clock() });
+  assert.equal(await api.serverVersion(), SCHEMA_VERSION);
+});
