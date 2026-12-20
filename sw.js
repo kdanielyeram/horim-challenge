@@ -1,6 +1,6 @@
 // 오프라인에서도 앱 화면이 열리게 하는 서비스 워커.
 // 앱 파일을 고치면 VERSION 숫자를 올려야 새 버전이 퍼져요.
-const VERSION = 'horimch-v10';
+const VERSION = 'horimch-v11';
 const SHELL = [
   './',
   './assets/logo-black.png',
@@ -51,7 +51,10 @@ const SHELL = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  // cache: 'reload' = 브라우저가 잠깐 들고 있던 옛 파일 말고 서버에서 새로 받는다(새 버전 칸에 옛 파일이 섞이지 않게)
+  e.waitUntil(caches.open(VERSION)
+    .then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' }))))
+    .then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {

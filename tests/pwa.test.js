@@ -30,3 +30,9 @@ test('fix: one consistent version per cache, and the page switches as soon as a 
   assert.match(app, /controllerchange/);
   assert.match(app, /reg\.update\(\)/);
 });
+
+test('fix: a new version downloads fresh files, never the browser\'s short-term copies', () => {
+  // GitHub Pages 는 파일을 10분 동안 재사용하게 한다 → 그냥 addAll 하면 새 버전 칸에 옛 파일이 담긴다
+  assert.match(sw, /cache:\s*'reload'/);
+  assert.doesNotMatch(sw, /addAll\(SHELL\)/);
+});
