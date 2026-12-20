@@ -1,4 +1,5 @@
 // nav 상태기계를 브라우저 history · 화면 DOM · 애니메이션에 연결.
+import { GUARD_BUFFER, GUARD_EVENTS, needsTopUp } from '../core/guard.js';
 import { createNav } from '../core/nav.js';
 import { setOverlayHooks, confirm, toast, reduced } from './motion.js';
 
@@ -27,11 +28,10 @@ export const router = {
       closed(id) { overlayClosers.delete(id); nav.closeOverlay(id); },
     });
     history.replaceState({ horim: 'base', i: 0 }, '');
-    pushGuard();
     addEventListener('popstate', onPop);
-    addEventListener('pointerdown', () => {
-      if (depth < GUARD_BUFFER) pushGuard();   // 만질 때 받침 채우기
-    }, { capture: true });
+    // 받침은 사용자가 화면을 탭할 때만 채운다(앱을 켜자마자 채우면 크롬이 전부 건너뛴다)
+    const topUp = () => { if (needsTopUp(depth, navigator.userActivation?.isActive)) pushGuard(); };
+    GUARD_EVENTS.forEach(ev => addEventListener(ev, topUp, { capture: true, passive: true }));
     setupEdgeSwipe();
     nav = createNav({ home: rootId });
     renderTab(rootId, 'none');
@@ -69,7 +69,6 @@ function queue(fn) { busy = busy.then(fn).catch(e => console.error(e)); return b
 // 뒤로 가기 받침: 화면을 만질 때(사용자 동작 중) 미리 여러 칸 쌓아 둔다.
 // 크롬은 '사용자 동작 없이' 추가된 기록을 뒤로 가기 때 건너뛰어서, 뒤로 가기 처리 중에 새로 쌓으면
 // 손대지 않고 연달아 누를 때 앱이 갑자기 꺼질 수 있다. 그래서 받침은 만질 때만 채우고, 누를 땐 한 칸씩 쓴다.
-const GUARD_BUFFER = 8;
 function pushGuard() {
   while (depth < GUARD_BUFFER) {
     depth += 1;

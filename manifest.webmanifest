@@ -1,6 +1,6 @@
 {
-  "name": "오늘 흘린 땀이 내일의 띠가 된다",
-  "short_name": "호림챌린지",
+  "name": "HORIM Challenge",
+  "short_name": "HORIM Challenge",
   "description": "호림태권도 수련생 하루 챌린지",
   "lang": "ko",
   "start_url": "./",

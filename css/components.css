@@ -114,7 +114,8 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 .splash { position: absolute; inset: 0; display: grid; place-items: center; background: #fff; z-index: 100; }
 .splash-in { display: grid; justify-items: center; gap: 0; }
 .splash img { width: min(84vw, 380px); height: auto; margin: -24% 0 -22%; }   /* 정사각 그림의 위아래 빈칸을 줄인다 */
-.splash p { margin: 18px 0 0; font-size: 16px; font-weight: 700; letter-spacing: .02em; color: #1F2E7A; }
+.splash blockquote { margin: 22px 24px 0; text-align: center; font-size: 16.5px; line-height: 1.65; font-weight: 700; color: #141414; word-break: keep-all; }
+.splash cite { margin-top: 12px; font-style: normal; font-size: 13px; font-weight: 600; color: #1F2E7A; letter-spacing: .02em; }
 .onb { display: flex; flex-direction: column; flex: 1 0 auto; }
 .onb-logo { width: 220px; margin: 16px auto 8px; }
 :root[data-theme="dark"] .onb-logo, .dark-logo-invert { filter: invert(1) hue-rotate(180deg); }

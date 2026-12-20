@@ -85,7 +85,7 @@ export function registerOnboarding() {
       el.innerHTML = `<div class="onb">
         <div class="grow-space"></div>
         <img src="assets/logo-color.png" alt="호림태권도" class="onb-logo" style="width:78%;max-width:340px">
-        <h1 style="text-align:center">호림 챌린지</h1>
+        <h1 style="text-align:center">HORIM Challenge</h1>
         <p class="muted" style="text-align:center">오늘 한 만큼, 함께 쌓여요.<br>호림 수련생만의 매일 챌린지</p>
         <div class="grow-space"></div>
         <div class="stack onb-foot" style="gap:10px">
@@ -281,7 +281,7 @@ export function registerOnboarding() {
         <div class="grow-space"></div>
         <img src="assets/logo-black.png" alt="" class="onb-logo dark-logo-invert">
         <h1>환영해요, ${esc(nim(me.nickname))}!</h1>
-        <p class="muted">${coach ? '첫 회원이라 관리자 사범님으로 시작해요.' : ok ? '오늘부터 호림 챌린지를 함께해요.' : '가입 신청이 들어갔어요. 사범님이 승인하면 바로 시작할 수 있어요.'}</p>
+        <p class="muted">${coach ? '첫 회원이라 관리자 사범님으로 시작해요.' : ok ? '오늘부터 HORIM Challenge를 함께해요.' : '가입 신청이 들어갔어요. 사범님이 승인하면 바로 시작할 수 있어요.'}</p>
         <div class="card flat login-info">
           <p class="small"><b>로그인 정보</b></p>
           <p class="small muted">아이디는 닉네임 <b>${esc(me.nickname || '')}</b>, 비밀번호는 방금 정한 <b>PIN 4자리</b>예요.<br>이 폰에서는 다음부터 자동으로 들어와요.</p>

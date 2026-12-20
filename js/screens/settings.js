@@ -45,7 +45,7 @@ export function registerSettings() {
             <button class="menu-item" data-act="install">홈 화면에 앱으로 추가하는 법</button>
             <button class="menu-item plain" data-act="logout">로그아웃</button>
             <button class="menu-item plain danger" data-act="withdraw">탈퇴하기</button></div>
-          <p class="tiny faint" style="text-align:center;margin-top:18px">호림 챌린지 · 테스트판${api.mode === 'demo' ? ' · 데모 모드' : ''}</p>`;
+          <p class="tiny faint" style="text-align:center;margin-top:18px">HORIM Challenge · 테스트판${api.mode === 'demo' ? ' · 데모 모드' : ''}</p>`;
         segControl(el.querySelector('[data-seg=theme]'), v => {
           localStorage.setItem('horim:theme', v);
           if (v === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = v;

@@ -14,25 +14,31 @@ if (api.mode === 'demo') document.getElementById('demo-ribbon').classList.remove
 registerOnboarding();
 registerScreens();
 
-// 로고 화면은 이 폰에서 앱을 처음 열 때 한 번만. 새로고침·다시 열기는 로고 없이 바로 최신 내용으로.
-const FIRST_OPEN = 'horim:opened';
-const firstOpen = !localStorage.getItem(FIRST_OPEN);
+// 시작 화면(로고 + 명언)은 앱을 새로 켤 때마다. 새로고침·업데이트로 다시 불러올 땐 안 보이고 바로 최신 내용.
+const LAUNCHED = 'horim:launched';
+const reloaded = performance.getEntriesByType?.('navigation')?.[0]?.type === 'reload';
+const launch = !reloaded && !sessionStorage.getItem(LAUNCHED);
+try { sessionStorage.setItem(LAUNCHED, '1'); } catch { /* 괜찮다 */ }
 let splash = null;
-if (firstOpen) {
+let skip = () => {};
+const held = launch ? new Promise(r => { skip = r; setTimeout(r, 2600); }) : null;   // 읽을 시간, 탭하면 바로 넘김
+if (launch) {
   splash = document.createElement('div');
   splash.className = 'splash';
-  splash.innerHTML = '<div class="splash-in"><img src="icons/splash-512.png" alt="호림태권도"><p>오늘 흘린 땀이 내일의 띠가 된다</p></div>';
+  splash.innerHTML = `<div class="splash-in"><img src="icons/splash-512.png" alt="호림태권도">
+    <blockquote>시작하기 위해 위대해질 필요는 없지만,<br>위대해지기 위해서는 시작해야 한다.</blockquote>
+    <cite>레스 브라운 (Les Brown)</cite></div>`;
+  splash.addEventListener('click', () => skip());
   document.getElementById('app').append(splash);
   splash.querySelector('.splash-in').animate(
-    [{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'scale(1)' }],
-    { duration: 600, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'forwards' });
+    [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }],
+    { duration: 700, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'forwards' });
 }
 
 let me, offline = api.mode === 'offline';
 if (!offline) {
-  try { [me] = await Promise.all([refreshMe(), firstOpen ? new Promise(r => setTimeout(r, 900)) : null]); } catch { offline = true; }
-}
-try { localStorage.setItem(FIRST_OPEN, '1'); } catch { /* 괜찮다 */ }
+  try { [me] = await Promise.all([refreshMe(), held]); } catch { offline = true; }
+} else await held;
 if (offline) showOffline(); else router.start(rootFor(me));
 api.onRemoteChange?.(() => { if (document.visibilityState === 'visible') changed(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') changed(); });
