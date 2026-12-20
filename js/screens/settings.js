@@ -1,6 +1,7 @@
 // 설정 · 내 정보 · PIN 바꾸기 · 개인정보 안내 · 탈퇴 · 사범 관리
 import { api } from '../data/api.js';
-import { router } from '../ui/router.js';
+import { router, backLog, backInfo } from '../ui/router.js';
+import { APP_VERSION } from '../version.js';
 import { sheet, toast, confirm, stagger } from '../ui/motion.js';
 import { esc, on, avatar, header, emptyState, beltOptions } from '../ui/dom.js';
 import { GRADES, divisionOf, beltsFor } from '../core/catalog.js';
@@ -8,6 +9,26 @@ import { relTime } from '../core/dates.js';
 import { state, refreshMe, isCoach } from '../state.js';
 import { changed, segControl } from './shared.js';
 import { enterApp } from './onboarding.js';
+
+// 앱 점검: 뒤로 가기 문제를 원격으로 찾기 위한 화면(캡처해서 보내 주면 된다)
+function checkSheet() {
+  const i = backInfo();
+  const ua = navigator.userAgent;
+  const browser = (ua.match(/SamsungBrowser\/[\d.]+/) || ua.match(/Chrome\/[\d.]+/) || ['?'])[0];
+  const hhmmss = t => new Date(t).toLocaleTimeString('ko-KR', { hour12: false });
+  const log = backLog.list().reverse();
+  const d = document.createElement('div');
+  d.innerHTML = `<div class="check-grid small">
+      <span>앱 버전</span><b>${APP_VERSION}</b>
+      <span>브라우저</span><b>${esc(browser)}</b>
+      <span>실행 모양</span><b>${esc(i.displayMode)}</b>
+      <span>뒤로 가기 방식</span><b>${i.mode}${i.armed ? ' (켜짐)' : ''}</b>
+      <span>CloseWatcher</span><b>${i.closeWatcher}</b>
+      <span>받침 / 기록 수</span><b>${i.depth} / ${i.historyLength}</b></div>
+    <p class="tiny muted" style="margin:14px 0 6px">최근 기록 (위가 최신)</p>
+    <div class="check-log">${log.length ? log.map(e => `<p><span>${hhmmss(e.t)}</span>${esc(e.ev)}</p>`).join('') : '<p>아직 기록이 없어요</p>'}</div>`;
+  sheet({ title: '앱 점검', content: d });
+}
 
 function privacySheet() {
   const d = document.createElement('div');
@@ -42,10 +63,11 @@ export function registerSettings() {
           <div class="card flat" style="padding:0 14px">
             <button class="menu-item" data-go="notices">📢 공지사항</button>
             <button class="menu-item" data-act="privacy">개인정보 안내</button>
+            <button class="menu-item" data-act="check">🔧 앱 점검 (뒤로 가기)</button>
             <button class="menu-item" data-act="install">홈 화면에 앱으로 추가하는 법</button>
             <button class="menu-item plain" data-act="logout">로그아웃</button>
             <button class="menu-item plain danger" data-act="withdraw">탈퇴하기</button></div>
-          <p class="tiny faint" style="text-align:center;margin-top:18px">HORIM Challenge · 테스트판${api.mode === 'demo' ? ' · 데모 모드' : ''}</p>`;
+          <p class="tiny faint" style="text-align:center;margin-top:18px">HORIM Challenge ${APP_VERSION} · 테스트판${api.mode === 'demo' ? ' · 데모 모드' : ''}</p>`;
         segControl(el.querySelector('[data-seg=theme]'), v => {
           localStorage.setItem('horim:theme', v);
           if (v === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = v;
@@ -55,6 +77,7 @@ export function registerSettings() {
       on(el, '[data-act]', 'click', async (e, b) => {
         const a = b.dataset.act;
         if (a === 'privacy') privacySheet();
+        if (a === 'check') checkSheet();
         if (a === 'install') {
           const d = document.createElement('div');
           d.innerHTML = `<div class="stack small" style="gap:12px"><div><b>아이폰</b><p class="muted">사파리로 열기 → 아래 공유 버튼 → '홈 화면에 추가'</p></div>

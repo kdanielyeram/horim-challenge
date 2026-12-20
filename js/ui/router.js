@@ -1,5 +1,6 @@
 // nav 상태기계를 브라우저 history · 화면 DOM · 애니메이션에 연결.
 import { GUARD_EVENTS, needsTopUp, backMode } from '../core/guard.js';
+import { createBackLog } from '../core/backlog.js';
 import { createNav } from '../core/nav.js';
 import { setOverlayHooks, confirm, toast, reduced } from './motion.js';
 
@@ -29,6 +30,8 @@ export const router = {
     });
     history.replaceState({ horim: 'base', i: 0 }, '');
     addEventListener('popstate', onPop);
+    backLog.add(`시작 · 방식 ${mode} · history ${history.length}`);
+    addEventListener('pagehide', () => backLog.add(`앱 닫힘/숨김 · history ${history.length} · 받침 ${depth}`));
     if (mode === 'watcher') arm();
     // 탭할 때마다: 뒤로 가기 감시를 다시 켜거나(watcher), 받침을 한 칸 채운다(history)
     const onTap = () => {
@@ -75,22 +78,29 @@ function queue(fn) { busy = busy.then(fn).catch(e => console.error(e)); return b
 // 2) 없으면 history 받침: 크롬·삼성 인터넷은 '사용자 동작 없이' 쌓인 기록을 건너뛰고,
 //    탭 한 번에 건너뛰지 않는 기록은 한 칸뿐이라 탭할 때마다 한 칸씩만 채운다.
 const mode = backMode(window);
+export const backLog = createBackLog(localStorage);
+// 점검 화면용: 이 폰의 뒤로 가기 관련 정보
+export const backInfo = () => ({ mode, closeWatcher: typeof window.CloseWatcher, userActivation: !!navigator.userActivation, depth, historyLength: history.length, armed: !!watcher,
+  displayMode: ['standalone', 'minimal-ui', 'browser'].find(m => matchMedia(`(display-mode: ${m})`).matches) || '?' });
 let watcher = null;
 function arm() {
   if (watcher) return;
   try {
     watcher = new CloseWatcher();
-    watcher.onclose = () => { watcher = null; handleBack({ from: 'watcher' }); };
-  } catch { watcher = null; }
+    watcher.onclose = () => { watcher = null; backLog.add('뒤로 가기 받음(CloseWatcher)'); handleBack({ from: 'watcher' }); };
+    backLog.add('뒤로 가기 감시 켬');
+  } catch (e) { watcher = null; backLog.add(`감시 켜기 실패: ${e?.name || e}`); }
 }
 
 function pushGuard() {
   depth += 1;
   history.pushState({ horim: 'guard', i: depth }, '');
+  backLog.add(`받침 쌓음 → ${depth} (사용자 동작 ${navigator.userActivation ? navigator.userActivation.isActive : '알 수 없음'})`);
 }
 
 function onPop(e) {
   depth = e.state?.horim ? e.state.i : 0;
+  backLog.add(`뒤로 가기 받음(history) → 받침 ${depth}`);
   if (mode === 'history') handleBack({ from: 'history' });
 }
 
@@ -100,6 +110,7 @@ async function handleBack({ from = 'button' } = {}) {
   const s = nav.state();
   const topOverlay = s.overlays[s.overlays.length - 1];
   const r = nav.back();
+  backLog.add(`처리: ${r.action}${r.tab ? ' ' + r.tab : ''} (${from})`);
   // 앱 안에 머무를 때: 다음 뒤로 가기도 앱이 받게 한다
   const keep = () => { if (from === 'watcher') arm(); else if (fromHistory && depth === 0) pushGuard(); };
   switch (r.action) {
