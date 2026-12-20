@@ -12,7 +12,12 @@ import { setupPullToRefresh } from './ui/pull.js';
 const theme = localStorage.getItem('horim:theme');
 if (theme && theme !== 'system') document.documentElement.dataset.theme = theme;
 watchBarColor();
-setupPullToRefresh();
+// 당겨서 새로고침: 내 정보와 지금 화면을 새로 불러온다. 새 버전이 있으면 받아 둔다.
+setupPullToRefresh(undefined, async () => {
+  navigator.serviceWorker?.getRegistration().then(r => r?.update()).catch(() => {});
+  await refreshMe().catch(() => {});
+  await router.reload();
+});
 if (api.mode === 'demo') document.getElementById('demo-ribbon').classList.remove('hidden');
 
 registerOnboarding();

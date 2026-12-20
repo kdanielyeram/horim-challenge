@@ -2,6 +2,9 @@
 import { GUARD_EVENTS, needsTopUp, backMethods, rewindSteps, startDepth, isFreshStart } from '../core/guard.js';
 import { createBackLog } from '../core/backlog.js';
 import { createNav } from '../core/nav.js';
+import { snapshot, restorePlan } from '../core/where.js';
+
+const WHERE = 'horim:where';
 import { setOverlayHooks, confirm, toast, reduced } from './motion.js';
 
 const TABS = ['home', 'challenge', 'community', 'record', 'settings'];
@@ -29,7 +32,8 @@ export const router = {
       closed(id) { overlayClosers.delete(id); nav.closeOverlay(id); },
     });
     // 새로고침이면 이미 쌓인 받침을 그대로 이어 쓴다 (새로 쌓지 않음)
-    if (isFreshStart(history.state)) history.replaceState({ horim: 'base', i: 0 }, '');
+    const fresh = isFreshStart(history.state);
+    if (fresh) history.replaceState({ horim: 'base', i: 0 }, '');
     depth = startDepth(history.state);
     addEventListener('popstate', onPop);
     backLog.add(`시작 · 방식 ${mode} · history ${history.length} · 받침 ${depth}${depth ? ' (새로고침, 이어 씀)' : ''}`);
@@ -43,7 +47,39 @@ export const router = {
     GUARD_EVENTS.forEach(ev => addEventListener(ev, onTap, { capture: true, passive: true }));
     setupEdgeSwipe();
     nav = createNav({ home: rootId });
-    renderTab(rootId, 'none');
+    // 새로고침이면 보던 탭·화면을 그대로 다시 연다
+    let plan = null;
+    if (!fresh) { try { plan = restorePlan(JSON.parse(sessionStorage.getItem(WHERE) || 'null'), rootId, TABS); } catch { plan = null; } }
+    if (!plan) { renderTab(rootId, 'none'); return; }
+    if (plan.tab !== rootId) nav.switchTab(plan.tab);
+    renderTab(plan.tab, 'none');
+    for (const x of plan.stack) {
+      if (!defs.has(x.id)) break;
+      try {
+        const under = layers[layers.length - 1];
+        const layer = mount(x.id, x.params);
+        nav.push({ id: x.id, params: x.params });
+        layers.push(layer);
+        if (under) under.el.style.visibility = 'hidden';
+      } catch (e) { console.error(e); break; }
+    }
+    updateTabbar();
+    backLog.add(`새로고침 → ${plan.tab}${plan.stack.length ? ` + 화면 ${plan.stack.length}개` : ''} 그대로`);
+  },
+  // 당겨서 새로고침: 보던 화면을 그 자리에서 새로 그린다 (탭·열린 화면·뒤로 가기 그대로)
+  reload() {
+    if (nav.top()?.dirty) { toast('작성 중일 땐 새로고침하지 않아요'); return Promise.resolve(); }   // 적던 내용 보호
+    closeAllOverlays();
+    return queue(async () => {
+      const top = layers[layers.length - 1];
+      if (!top) return;
+      const fresh = mount(top.id, top.params);
+      fresh.el.scrollTop = 0;
+      layers[layers.length - 1] = fresh;
+      unmount(top);
+      fresh.el.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: 220 });
+      updateTabbar();
+    });
   },
   tab(t) {
     if (!TABS.includes(t)) return;
@@ -170,7 +206,7 @@ function mount(id, params) {
   el.dataset.screen = id;
   root.append(el);
   const inst = def.render(el, params, router) || {};
-  return { id, el, inst, def };
+  return { id, el, inst, def, params };
 }
 
 function unmount(layer) {
@@ -185,6 +221,7 @@ function updateTabbar() {
   tabbar.classList.toggle('hidden', !show);
   tabbar.querySelectorAll('[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === s.tab));
   listeners.forEach(f => f(s));
+  try { sessionStorage.setItem(WHERE, JSON.stringify(snapshot(s))); } catch { /* 저장 못 해도 괜찮다 */ }
 }
 
 async function renderTab(tab, mode) {

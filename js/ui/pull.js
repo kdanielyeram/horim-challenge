@@ -1,5 +1,5 @@
 // 당겨서 새로고침. 앱 틀을 화면에 고정하면서 브라우저 자체 새로고침이 사라졌으므로 직접 만든다.
-// 화면 맨 위에서 아래로 당기면 동그라미가 내려오고, 충분히 당긴 채 놓으면 새로고침.
+// 화면 맨 위에서 아래로 당기면 동그라미가 내려오고, 충분히 당긴 채 놓으면 보던 화면을 새로 불러온다.
 export const PULL_TRIGGER = 72;
 const MAX = 110;
 // 손가락이 움직인 거리 → 화면이 움직이는 거리 (갈수록 무거워지게)
@@ -39,7 +39,10 @@ export function setupPullToRefresh(root = document.getElementById('screen-root')
       ring.classList.add('spin');
       paint(PULL_TRIGGER, true);
       navigator.vibrate?.(10);
-      setTimeout(refresh, 260);
+      const t0 = Date.now();
+      Promise.resolve().then(refresh).catch(e => console.error(e)).finally(() => {
+        setTimeout(() => { ring.classList.remove('spin'); paint(0, true); }, Math.max(0, 450 - (Date.now() - t0)));   // 너무 순식간이면 돈 것처럼 안 보여서 잠깐 보여 준다
+      });
     } else paint(0, true);
     off = 0;
   };
