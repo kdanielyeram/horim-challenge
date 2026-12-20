@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --navy: #1F2E7A;
   --navy-2: #2C3F9E;
   --crimson: #B3202A;
@@ -39,6 +40,7 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --bg: #121212;
     --surface: #1C1C1E;
     --surface-2: #26262A;
@@ -52,6 +54,7 @@
   }
 }
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --bg: #121212;
   --surface: #1C1C1E;
   --surface-2: #26262A;

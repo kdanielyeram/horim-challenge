@@ -1,5 +1,5 @@
 // nav 상태기계를 브라우저 history · 화면 DOM · 애니메이션에 연결.
-import { GUARD_BUFFER, GUARD_EVENTS, needsTopUp } from '../core/guard.js';
+import { GUARD_EVENTS, needsTopUp, backMode } from '../core/guard.js';
 import { createNav } from '../core/nav.js';
 import { setOverlayHooks, confirm, toast, reduced } from './motion.js';
 
@@ -29,9 +29,13 @@ export const router = {
     });
     history.replaceState({ horim: 'base', i: 0 }, '');
     addEventListener('popstate', onPop);
-    // 받침은 사용자가 화면을 탭할 때만 채운다(앱을 켜자마자 채우면 크롬이 전부 건너뛴다)
-    const topUp = () => { if (needsTopUp(depth, navigator.userActivation?.isActive)) pushGuard(); };
-    GUARD_EVENTS.forEach(ev => addEventListener(ev, topUp, { capture: true, passive: true }));
+    if (mode === 'watcher') arm();
+    // 탭할 때마다: 뒤로 가기 감시를 다시 켜거나(watcher), 받침을 한 칸 채운다(history)
+    const onTap = () => {
+      if (mode === 'watcher') arm();
+      else if (needsTopUp(depth, navigator.userActivation?.isActive)) pushGuard();
+    };
+    GUARD_EVENTS.forEach(ev => addEventListener(ev, onTap, { capture: true, passive: true }));
     setupEdgeSwipe();
     nav = createNav({ home: rootId });
     renderTab(rootId, 'none');
@@ -66,27 +70,38 @@ function hideKeyboard() { const a = document.activeElement; if (a && a !== docum
 
 function queue(fn) { busy = busy.then(fn).catch(e => console.error(e)); return busy; }
 
-// 뒤로 가기 받침: 화면을 만질 때(사용자 동작 중) 미리 여러 칸 쌓아 둔다.
-// 크롬은 '사용자 동작 없이' 추가된 기록을 뒤로 가기 때 건너뛰어서, 뒤로 가기 처리 중에 새로 쌓으면
-// 손대지 않고 연달아 누를 때 앱이 갑자기 꺼질 수 있다. 그래서 받침은 만질 때만 채우고, 누를 땐 한 칸씩 쓴다.
+// ── 안드로이드 뒤로 가기
+// 1) CloseWatcher(폰 뒤로 가기 전용 기능)가 있으면: 뒤로 가기를 직접 받는다. 한 번 받으면 다시 켠다.
+// 2) 없으면 history 받침: 크롬·삼성 인터넷은 '사용자 동작 없이' 쌓인 기록을 건너뛰고,
+//    탭 한 번에 건너뛰지 않는 기록은 한 칸뿐이라 탭할 때마다 한 칸씩만 채운다.
+const mode = backMode(window);
+let watcher = null;
+function arm() {
+  if (watcher) return;
+  try {
+    watcher = new CloseWatcher();
+    watcher.onclose = () => { watcher = null; handleBack({ from: 'watcher' }); };
+  } catch { watcher = null; }
+}
+
 function pushGuard() {
-  while (depth < GUARD_BUFFER) {
-    depth += 1;
-    history.pushState({ horim: 'guard', i: depth }, '');
-  }
+  depth += 1;
+  history.pushState({ horim: 'guard', i: depth }, '');
 }
 
 function onPop(e) {
   depth = e.state?.horim ? e.state.i : 0;
-  handleBack({ fromHistory: true });
+  if (mode === 'history') handleBack({ from: 'history' });
 }
 
-async function handleBack({ fromHistory = false } = {}) {
+async function handleBack({ from = 'button' } = {}) {
+  const fromHistory = from === 'history';
   hideKeyboard();
   const s = nav.state();
   const topOverlay = s.overlays[s.overlays.length - 1];
   const r = nav.back();
-  const keep = () => { if (fromHistory && depth === 0) pushGuard(); };   // 받침이 다 떨어졌을 때만 다시 쌓는다
+  // 앱 안에 머무를 때: 다음 뒤로 가기도 앱이 받게 한다
+  const keep = () => { if (from === 'watcher') arm(); else if (fromHistory && depth === 0) pushGuard(); };
   switch (r.action) {
     case 'close-overlay': {
       keep();
@@ -109,10 +124,13 @@ async function handleBack({ fromHistory = false } = {}) {
       keep();
       queue(() => renderTab(nav.state().tab, 'fade'));   // 로그인 전엔 첫 화면이 '홈'이다
       break;
-    case 'exit-hint': keep(); toast('한 번 더 누르면 앱이 종료돼요'); break;
+    case 'exit-hint':
+      if (from !== 'watcher') keep();   // watcher: 다시 켜지 않는다 → 다음 뒤로 가기에 폰이 앱을 닫는다
+      toast('한 번 더 누르면 앱이 종료돼요');
+      break;
     case 'exit':
       if (fromHistory) history.go(-(depth + 1));   // base 너머로 → 앱 종료
-      else toast('한 번 더 누르면 앱이 종료돼요');
+      else toast('한 번 더 누르면 앱이 종료돼요');   // watcher 는 꺼 둔 채라 다음 뒤로 가기에 닫힌다
       break;
   }
 }
