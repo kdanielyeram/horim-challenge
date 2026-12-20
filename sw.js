@@ -1,6 +1,6 @@
 // 오프라인에서도 앱 화면이 열리게 하는 서비스 워커.
 // 앱 파일을 고치면 VERSION 숫자를 올려야 새 버전이 퍼져요.
-const VERSION = 'horimch-v11';
+const VERSION = 'horimch-v12';
 const SHELL = [
   './',
   './assets/logo-black.png',
@@ -58,18 +58,18 @@ self.addEventListener('install', e => {
 });
 
 self.addEventListener('activate', e => {
-  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('horimch-') && k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 // 앱 파일: 이 버전의 캐시에서 바로(빠르고, 한 버전의 파일끼리만 섞임). 없는 것만 네트워크에서 받아 담아 둔다.
-// 서버 데이터(Supabase)는 건드리지 않음. 새 버전은 VERSION 을 올려 배포 → 앱이 알아서 새로 고침.
+// 같은 사이트의 다른 앱(컵 게임 등) 캐시는 지우지 않는다. 서버 데이터(Supabase)는 건드리지 않음. 새 버전은 VERSION 을 올려 배포 → 앱이 알아서 새로 고침.
 self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
   e.respondWith(caches.open(VERSION).then(async cache => {
     const hit = await cache.match(e.request, { ignoreSearch: true });
     if (hit) return hit;
-    const r = await fetch(e.request);
+    const r = await fetch(e.request, { cache: 'no-cache' });   // 서버에 확인하고 받기(옛 사본 X)
     if (r.ok) cache.put(e.request, r.clone());
     return r;
   }));

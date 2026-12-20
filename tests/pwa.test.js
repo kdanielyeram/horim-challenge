@@ -36,3 +36,11 @@ test('fix: a new version downloads fresh files, never the browser\'s short-term 
   assert.match(sw, /cache:\s*'reload'/);
   assert.doesNotMatch(sw, /addAll\(SHELL\)/);
 });
+
+test('fix: only this app\'s old caches are cleared (other apps on the same site keep theirs)', () => {
+  assert.match(sw, /startsWith\('horimch-'\)/);
+});
+
+test('fix: a file missing from the cache is fetched fresh, not from the browser\'s short-term copy', () => {
+  assert.match(sw, /fetch\(e\.request,\s*\{\s*cache:\s*'no-cache'\s*\}\)/);
+});
