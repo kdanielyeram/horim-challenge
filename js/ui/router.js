@@ -1,5 +1,5 @@
 // nav 상태기계를 브라우저 history · 화면 DOM · 애니메이션에 연결.
-import { GUARD_EVENTS, needsTopUp, backMethods } from '../core/guard.js';
+import { GUARD_EVENTS, needsTopUp, backMethods, rewindSteps } from '../core/guard.js';
 import { createBackLog } from '../core/backlog.js';
 import { createNav } from '../core/nav.js';
 import { setOverlayHooks, confirm, toast, reduced } from './motion.js';
@@ -101,8 +101,18 @@ function pushGuard() {
   backLog.add(`받침 쌓음 → ${depth} (사용자 동작 ${navigator.userActivation ? navigator.userActivation.isActive : '알 수 없음'})`);
 }
 
+let rewinding = false;
+// 종료 준비: 감시를 끄고 첫 기록까지 되감는다 → 다음 뒤로 가기는 폰이 받아 앱을 닫는다
+function readyToExit() {
+  disarm();
+  const n = rewindSteps(depth);
+  if (n) { rewinding = true; history.go(n); }
+  backLog.add(`종료 준비 · 되감기 ${n}`);
+}
+
 function onPop(e) {
   depth = e.state?.horim ? e.state.i : 0;
+  if (rewinding) { rewinding = false; backLog.add(`되감기 끝 → 받침 ${depth}`); return; }
   backLog.add(`뒤로 가기 받음(history) → 받침 ${depth}`);
   handleBack({ from: 'history' });
 }
@@ -133,19 +143,15 @@ async function handleBack({ from = 'button' } = {}) {
       break;
     }
     case 'pop': keep(); queue(() => popLayer()); break;
-    case 'to-tab': keep(); queue(() => renderTab(r.tab, 'fade')); break;
     case 'to-home':
       keep();
       queue(() => renderTab(nav.state().tab, 'fade'));   // 로그인 전엔 첫 화면이 '홈'이다
       break;
     case 'exit-hint':
-      if (from !== 'watcher') keep();
-      disarm();   // 감시를 꺼 둔다 → 다음 뒤로 가기는 history(→ 종료) 또는 폰이 앱을 닫는다
-      toast('한 번 더 누르면 앱이 종료돼요');
-      break;
     case 'exit':
-      if (fromHistory) history.go(-(depth + 1));   // base 너머로 → 앱 종료
-      else toast('한 번 더 누르면 앱이 종료돼요');   // watcher 는 꺼 둔 채라 다음 뒤로 가기에 닫힌다
+      if (from === 'button') { toast('한 번 더 누르면 앱이 종료돼요'); break; }   // 화면 속 ← 버튼으론 앱을 닫지 않는다
+      readyToExit();
+      toast('한 번 더 누르면 앱이 종료돼요');
       break;
   }
 }

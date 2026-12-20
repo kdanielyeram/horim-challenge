@@ -74,36 +74,27 @@ test('closeOverlay by id removes that overlay', () => {
   assert.deepEqual(nav.state().overlays.map(o => o.id), ['y']);
 });
 
-test('back walks through previously visited tabs, then home with exit hint', () => {
+test('back from any tab goes straight home, not through every visited tab', () => {
   const now = clock();
   const nav = createNav({ now });
-  nav.switchTab('challenges');
   nav.switchTab('record');
-  nav.switchTab('record');                     // 같은 탭을 다시 눌러도 기록이 늘지 않는다
-  assert.deepEqual(nav.back(), { action: 'to-tab', tab: 'challenges' });
-  assert.equal(nav.state().tab, 'challenges');
-  assert.deepEqual(nav.back(), { action: 'to-home' });   // 홈에 도착만 한다(여기서 바로 종료 준비 X)
+  nav.switchTab('challenge');
+  nav.switchTab('settings');
+  nav.switchTab('home');
+  nav.switchTab('community');
+  assert.deepEqual(nav.back(), { action: 'to-home' });   // 커뮤니티 → 바로 홈
   assert.equal(nav.state().tab, 'home');
-  now.adv(500);
-  assert.equal(nav.back().action, 'exit-hint');           // 홈에서 한 번 더 → "한 번 더 누르면 종료"
+  assert.equal(nav.back().action, 'exit-hint');           // 홈에서 한 번 더 → 종료 안내
   now.adv(500);
   assert.equal(nav.back().action, 'exit');
 });
 
-test('home in the middle of tab history is revisited without exiting', () => {
-  const now = clock();
-  const nav = createNav({ now });
-  nav.switchTab('community');
-  nav.switchTab('home');
-  assert.deepEqual(nav.back(), { action: 'to-tab', tab: 'community' });
-  assert.deepEqual(nav.back(), { action: 'to-home' });
-  assert.equal(nav.back().action, 'exit-hint');
-});
-
-test('tab history keeps at most 10 steps', () => {
+test('a detail screen goes back one step, then its tab goes home', () => {
   const nav = createNav();
-  for (let i = 0; i < 30; i++) nav.switchTab(i % 2 ? 'record' : 'community');
-  let steps = 0;
-  while (nav.back().action === 'to-tab') steps++;
-  assert.ok(steps <= 10);
+  nav.switchTab('settings');
+  nav.push({ id: 'notices' });
+  nav.push({ id: 'notice' });
+  assert.equal(nav.back().action, 'pop');
+  assert.equal(nav.back().action, 'pop');
+  assert.deepEqual(nav.back(), { action: 'to-home' });
 });

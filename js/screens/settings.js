@@ -2,6 +2,7 @@
 import { api } from '../data/api.js';
 import { router, backLog, backInfo } from '../ui/router.js';
 import { APP_VERSION } from '../version.js';
+import { syncBarColor } from '../ui/theme.js';
 import { sheet, toast, confirm, stagger } from '../ui/motion.js';
 import { esc, on, avatar, header, emptyState, beltOptions } from '../ui/dom.js';
 import { GRADES, divisionOf, beltsFor } from '../core/catalog.js';
@@ -71,6 +72,7 @@ export function registerSettings() {
         segControl(el.querySelector('[data-seg=theme]'), v => {
           localStorage.setItem('horim:theme', v);
           if (v === 'system') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = v;
+          syncBarColor();
         });
       };
       on(el, '[data-go]', 'click', (e, b) => router.go(b.dataset.go));

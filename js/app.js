@@ -6,9 +6,11 @@ import { refreshMe } from './state.js';
 import { registerScreens } from './screens/index.js';
 import { changed } from './screens/shared.js';
 import { showOffline } from './ui/offline.js';
+import { syncBarColor, watchBarColor } from './ui/theme.js';
 
 const theme = localStorage.getItem('horim:theme');
 if (theme && theme !== 'system') document.documentElement.dataset.theme = theme;
+watchBarColor();
 if (api.mode === 'demo') document.getElementById('demo-ribbon').classList.remove('hidden');
 
 registerOnboarding();
@@ -46,6 +48,7 @@ if (splash) {
   await splash.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 320, fill: 'forwards' }).finished;
   splash.remove();
 }
+syncBarColor();   // 시작 화면(흰색)이 끝나면 위 상태 표시줄을 화면 바탕색으로
 
 // 새 버전 배포: 열 때·돌아올 때마다 확인 → 새 버전이 자리 잡으면(controllerchange) 바로 바꾼다.
 // 쓰던 글이 있으면 끊지 않고 위쪽 버튼으로 알려 준다.

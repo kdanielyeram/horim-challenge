@@ -8,3 +8,5 @@ export const needsTopUp = (depth, active) => depth < GUARD_BUFFER && active !== 
 // history 받침은 항상 쓴다. CloseWatcher(폰 뒤로 가기 전용 기능)는 있으면 덧붙인다:
 // 크롬은 CloseWatcher 로 먼저 보내 주고, 삼성 인터넷 설치 앱은 CloseWatcher 를 무시하고 history 로 간다.
 export const backMethods = win => ({ history: true, watcher: typeof win.CloseWatcher === 'function' });
+// 종료 준비: 첫 기록(base)까지만 되감는다 → 다음 뒤로 가기에 폰이 앱을 닫는다. base 너머는 없는 칸이라 아무 일도 안 일어난다.
+export const rewindSteps = depth => (depth > 0 ? -depth : 0);
