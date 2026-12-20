@@ -1,6 +1,6 @@
 // 오프라인에서도 앱 화면이 열리게 하는 서비스 워커.
 // 앱 파일을 고치면 VERSION 숫자를 올려야 새 버전이 퍼져요.
-const VERSION = 'horimch-v20';
+const VERSION = 'horimch-v21';
 const SHELL = [
   './',
   './assets/logo-black.png',
@@ -20,6 +20,7 @@ const SHELL = [
   './js/version.js',
   './js/config.js',
   './js/core/catalog.js',
+  './js/core/myex.js',
   './js/core/crop.js',
   './js/core/guard.js',
   './js/core/backlog.js',
@@ -48,6 +49,7 @@ const SHELL = [
   './js/ui/offline.js',
   './js/ui/router.js',
   './js/ui/theme.js',
+  './js/ui/pull.js',
   './manifest.webmanifest',
   './vendor/supabase.js',
 ];

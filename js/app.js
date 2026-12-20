@@ -7,10 +7,12 @@ import { registerScreens } from './screens/index.js';
 import { changed } from './screens/shared.js';
 import { showOffline } from './ui/offline.js';
 import { syncBarColor, watchBarColor } from './ui/theme.js';
+import { setupPullToRefresh } from './ui/pull.js';
 
 const theme = localStorage.getItem('horim:theme');
 if (theme && theme !== 'system') document.documentElement.dataset.theme = theme;
 watchBarColor();
+setupPullToRefresh();
 if (api.mode === 'demo') document.getElementById('demo-ribbon').classList.remove('hidden');
 
 registerOnboarding();

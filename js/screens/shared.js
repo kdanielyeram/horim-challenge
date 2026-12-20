@@ -6,6 +6,12 @@ import { esc, on, avatar } from '../ui/dom.js';
 import { todayKST, addDays, backfillChoices, canRecordOn, labelOf, recordDate } from '../core/dates.js';
 import { describe, goalText, dailyAmount, fmtAmount, categoryOf, WORKOUT_KINDS, workoutKind, intensityColor, INTENSITY_MAX, INTENSITY_MID, itemsFor, MAX_ITEMS } from '../core/catalog.js';
 import { prepare, MAX_PHOTOS } from '../ui/image.js';
+import { createMyExercises } from '../core/myex.js';
+
+// 기록하기의 '내가 추가한 운동': 여기서 추가한 것 + 챌린지에서 추가한 같은 종류의 운동
+const MY_FROM_CHALLENGE = { fitness: ['body', 'gym'], etc: ['wod'], run: ['wod'], kick: ['tkd'], poomsae: ['tkd'], kyorugi: ['tkd'] };
+const myRec = createMyExercises(localStorage);
+const myItemsFor = kind => [...new Set([...myRec.list(`rec:${kind}`), ...(MY_FROM_CHALLENGE[kind] || []).flatMap(c => myRec.list(c))].map(x => x.name))];
 import { completedDates, progressOf, isDayComplete } from '../core/scoring.js';
 import { state } from '../state.js';
 
@@ -92,8 +98,9 @@ export async function openRecord({ partId = null, date = null } = {}) {
                <div class="quick">${(x.ch.unit === 'km' ? [1, 3, 5] : x.ch.unit === 'sec' ? [30, 60, 120] : [10, 30, 50, 100]).map(n => `<button data-add="${n}">+${n}</button>`).join('')}</div>`}
           </div>` : ''}`
       : `
-        ${itemsFor(kind).length ? `<div class="rec-items" data-nodrag><p class="tiny faint">세부 종목 · 여러 개 고를 수 있어요 (선택)</p>${itemsFor(kind).map(g => `<p class="grp">${esc(g.label)}</p>
-          <div class="chips">${g.items.map(it => `<button class="chip ${picked.includes(it) ? 'on' : ''}" data-item="${esc(it)}">${esc(it)}</button>`).join('')}</div>`).join('')}</div>` : ''}
+        <div class="rec-items" data-nodrag><p class="tiny faint">세부 종목 · 여러 개 고를 수 있어요 (선택)</p>${[...itemsFor(kind), { label: '내가 추가한 운동', items: myItemsFor(kind), mine: true }].map(g => `<p class="grp">${esc(g.label)}</p>
+          <div class="chips">${g.items.map(it => { const c = `<button class="chip ${picked.includes(it) ? 'on' : ''}" data-item="${esc(it)}">${esc(it)}</button>`; return g.mine ? `<span class="my-chip">${c}<button class="my-del" data-delrec="${esc(it)}" aria-label="${esc(it)} 지우기">✕</button></span>` : c; }).join('')}${g.mine ? '<button class="chip add-chip" data-act="rec-add">＋ 추가</button>' : ''}</div>`).join('')}
+          <div class="rec-new hidden row" style="gap:8px;margin-top:8px"><input class="input grow" name="recNew" maxlength="20" placeholder="목록에 없는 운동 이름"><button class="btn primary" data-act="rec-new-save" style="flex:none;padding:0 16px">추가</button></div></div>
         ${k.unit === 'km'
           ? `<div class="rec-amount"><input name="amount" type="number" inputmode="decimal" min="0" step="0.1" placeholder="0" value="${esc(amount)}" aria-label="거리"><span>km</span></div>
              <div class="quick">${[1, 3, 5, 10].map(n => `<button data-add="${n}">+${n}km</button>`).join('')}</div>`
@@ -120,6 +127,23 @@ export async function openRecord({ partId = null, date = null } = {}) {
   const s = sheet({ title: '기록하기', content: body, tall: false });
   on(body, '[data-date]', 'click', (e, b) => { keep(); curDate = b.dataset.date; paint(); });
   on(body, '[data-kind]', 'click', (e, b) => { keep(); if (b.dataset.kind !== kind) { amount = ''; picked = []; } kind = b.dataset.kind; paint(); });
+  on(body, '[data-act=rec-add]', 'click', () => { const r = body.querySelector('.rec-new'); r.classList.remove('hidden'); r.querySelector('input').focus(); });
+  on(body, '[data-act=rec-new-save]', 'click', (e, b) => {
+    const inp = body.querySelector('[name=recNew]');
+    const name = inp.value.trim().replace(/\s+/g, ' ');
+    try {
+      if (itemsFor(kind).some(g => g.items.includes(name)) || myItemsFor(kind).includes(name)) throw new Error('이미 목록에 있는 운동이에요');
+      myRec.add(`rec:${kind}`, name, 'sec');
+    } catch (err) { shake(b); toast(err.message); return; }
+    if (picked.length < MAX_ITEMS) picked.push(name);   // 추가하자마자 골라 둔다
+    keep(); paint(); toast(`'${name}' 추가했어요`);
+  });
+  on(body, '[data-delrec]', 'click', (e, b) => {
+    const name = b.dataset.delrec;
+    [`rec:${kind}`, ...(MY_FROM_CHALLENGE[kind] || [])].forEach(c => myRec.remove(c, name));
+    picked = picked.filter(x => x !== name);
+    keep(); paint(); toast(`'${name}' 목록에서 뺐어요`);
+  });
   on(body, '[data-item]', 'click', (e, b) => {
     const it = b.dataset.item;
     if (picked.includes(it)) picked = picked.filter(x => x !== it);

@@ -6,6 +6,7 @@ import { esc, on, avatar, header, emptyState } from '../ui/dom.js';
 import { draft } from '../ui/draft.js';
 import { todayKST, addDays, labelOf, startDateFor } from '../core/dates.js';
 import { CATALOG, CLASSES, SIDES, describe, goalText, validateChallenge, categoryOf, fmtAmount } from '../core/catalog.js';
+import { createMyExercises, MY_UNITS } from '../core/myex.js';
 import { completedDates, progressOf } from '../core/scoring.js';
 import { state, isCoach } from '../state.js';
 import { bus, changed, isFinished, lastDay, progressHTML, catIcon, openInvite, openRecord, segControl, dayAmount } from './shared.js';
@@ -75,7 +76,12 @@ export function registerChallenge() {
           <p class="step-title">1. 어떤 운동?</p>
           <div class="grid-pick cat-pick">${CATALOG.map(c => `<button type="button" class="pick" data-cat="${c.id}"><span class="ic">${c.icon}</span>${c.label}</button>`).join('')}</div>
           <div class="sec-ex hidden"><p class="step-title" style="margin-top:26px">2. 종목</p><div class="ex-box"></div>
-            <label class="field" style="margin-top:12px"><span>목록에 없으면 직접 적기</span><input class="input" name="customEx" maxlength="20" placeholder="예: 줄넘기 2단 뛰기"></label>
+            <div class="my-add hidden"><p class="small" style="font-weight:700">목록에 없는 운동 추가</p>
+              <input class="input" name="myName" maxlength="20" placeholder="예: 핸드스탠드 푸시업" style="margin-top:8px">
+              <p class="tiny faint" style="margin:10px 2px 6px">어떻게 세나요?</p>
+              <div class="chips">${Object.entries(MY_UNITS).map(([u, l], i) => `<button type="button" class="chip ${i ? '' : 'on'}" data-myunit="${u}">${l}</button>`).join('')}</div>
+              <div class="row" style="gap:8px;margin-top:12px"><button type="button" class="btn ghost grow" data-act="my-cancel">취소</button><button type="button" class="btn primary grow" data-act="my-save">추가하기</button></div>
+              <p class="tiny faint" style="margin-top:8px">추가한 운동은 이 폰에 저장돼서 다음에도 목록에 나와요.</p></div>
             <div class="side-box hidden field"><span>어느 발?</span><div class="chips">${Object.entries(SIDES).map(([k, v]) => `<button type="button" class="chip" data-side="${k}">${v}</button>`).join('')}</div></div></div>
           <div class="sec-goal hidden"><p class="step-title" style="margin-top:26px">3. 목표</p>
             <div class="seg" data-seg="mode"><span class="seg-pill"></span><button type="button" class="on" data-v="daily">매일형</button><button type="button" data-v="total">누적형</button></div>
@@ -109,14 +115,22 @@ export function registerChallenge() {
           s.animate([{ opacity: 0, transform: 'translateY(12px)' }, { opacity: 1, transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.22,1,.36,1)' });
         } else if (!v) s.classList.add('hidden');
       };
-      const groupOf = () => categoryOf(f('category').value)?.groups.find(g => g.id === f('group').value);
+      // 내가 추가한 운동은 하나씩 자기 묶음(my:이름)으로, 고른 세는 방식이 기본이 된다
+      const my = createMyExercises(localStorage);
+      const mine = () => my.list(f('category').value).map(x => ({ id: `my:${x.name}`, label: '내가 추가한 운동', units: x.units, items: [x.name] }));
+      const groupOf = () => [...(categoryOf(f('category').value)?.groups || []), ...mine()].find(g => g.id === f('group').value);
+      let myUnit = 'reps';
 
       const paintEx = () => {
         const cat = categoryOf(f('category').value);
         el.querySelectorAll('[data-cat]').forEach(b => b.classList.toggle('on', b.dataset.cat === f('category').value));
         if (!cat) return;
+        const chip = (it, gid) => `<button type="button" class="chip ${f('exercise').value === it && f('group').value === gid ? 'on' : ''}" data-ex="${esc(it)}" data-group="${esc(gid)}">${esc(it)}</button>`;
         el.querySelector('.ex-box').innerHTML = cat.groups.map(g => `<p class="small muted" style="margin:10px 2px 6px;font-weight:700">${g.label}</p>
-          <div class="chips">${g.items.map(it => `<button type="button" class="chip ${f('exercise').value === it && f('group').value === g.id ? 'on' : ''}" data-ex="${esc(it)}" data-group="${g.id}">${esc(it)}</button>`).join('')}</div>`).join('');
+          <div class="chips">${g.items.map(it => chip(it, g.id)).join('')}</div>`).join('')
+          + `<p class="small muted" style="margin:14px 2px 6px;font-weight:700">내가 추가한 운동</p>
+          <div class="chips">${mine().map(g => `<span class="my-chip">${chip(g.items[0], g.id)}<button type="button" class="my-del" data-delmy="${esc(g.items[0])}" aria-label="${esc(g.items[0])} 지우기">✕</button></span>`).join('')}
+            <button type="button" class="chip add-chip" data-act="my-open">＋ 운동 추가</button></div>`;
         show('.sec-ex');
         const g = groupOf();
         show('.side-box', !!g?.sided);
@@ -220,13 +234,30 @@ export function registerChallenge() {
       });
       on(el, '[data-ex]', 'click', (e, b) => {
         if (f('group').value !== b.dataset.group) f('unit').value = '';   // 다른 묶음 종목이면 그 종목의 기본 세는 방식으로
-        f('exercise').value = b.dataset.ex; f('group').value = b.dataset.group; form.elements.customEx.value = '';
+        f('exercise').value = b.dataset.ex; f('group').value = b.dataset.group; show('.my-add', false);
         paintEx(); paintGoal(); paintPreview(); d.save();
       });
-      form.elements.customEx.addEventListener('input', e => {
-        const v = e.target.value.trim();
-        if (v) { f('exercise').value = v; f('group').value = ''; el.querySelectorAll('[data-ex]').forEach(c => c.classList.remove('on')); paintGoal(); }
-        paintPreview();
+      on(el, '[data-act=my-open]', 'click', () => {
+        show('.my-add'); form.elements.myName.focus();
+        setTimeout(() => el.querySelector('.my-add').scrollIntoView({ behavior: 'smooth', block: 'center' }), 60);
+      });
+      on(el, '[data-act=my-cancel]', 'click', () => { form.elements.myName.value = ''; show('.my-add', false); });
+      on(el, '[data-myunit]', 'click', (e, b) => { myUnit = b.dataset.myunit; el.querySelectorAll('[data-myunit]').forEach(c => c.classList.toggle('on', c === b)); });
+      on(el, '[data-act=my-save]', 'click', (e, b) => {
+        try {
+          const x = my.add(f('category').value, form.elements.myName.value, myUnit);
+          form.elements.myName.value = ''; show('.my-add', false);
+          f('exercise').value = x.name; f('group').value = `my:${x.name}`; f('unit').value = '';   // 추가하자마자 골라 둔다
+          paintEx(); paintGoal(); paintPreview(); d.save();
+          toast(`'${x.name}' 추가했어요`);
+        } catch (err) { toast(err.message); b.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-6px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(0)' }], { duration: 260 }); }
+      });
+      on(el, '[data-delmy]', 'click', async (e, b) => {
+        const name = b.dataset.delmy;
+        if (!(await confirm({ title: `'${name}' 지울까요?`, body: '내가 추가한 운동 목록에서만 빠져요. 이미 만든 챌린지는 그대로예요.', ok: '지우기', danger: true }))) return;
+        my.remove(f('category').value, name);
+        if (f('group').value === `my:${name}`) { f('exercise').value = ''; f('group').value = ''; }
+        paintEx(); paintPreview(); d.save();
       });
       on(el, '[data-side]', 'click', (e, b) => { f('side').value = b.dataset.side; paintEx(); paintPreview(); d.save(); });
       on(el, '[data-unit]', 'click', (e, b) => { f('unit').value = b.dataset.unit; paintGoal(); paintPreview(); d.save(); });
