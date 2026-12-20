@@ -1,5 +1,6 @@
 // 공지사항 게시판(목록 · 본문 · 사범님 글쓰기)과 '내 현황'(진행 상황 한눈에)
 import { api } from '../data/api.js';
+import { openFeedback } from './feedback.js';
 import { router } from '../ui/router.js';
 import { toast, confirm, countUp, stagger } from '../ui/motion.js';
 import { esc, on, header, avatar, emptyState } from '../ui/dom.js';
@@ -54,7 +55,9 @@ export function registerBoard() {
       const paint = () => {
         const read = readSet();
         const shown = list.filter(n => !kind || n.category === kind);
-        box.innerHTML = shown.length ? shown.map(n => noticeRow(n, read.has(n.id))).join('') : emptyState(kind ? `${kind} 글이 아직 없어요` : '아직 공지가 없어요');
+        box.innerHTML = (shown.length ? shown.map(n => noticeRow(n, read.has(n.id))).join('') : emptyState(kind ? `${kind} 글이 아직 없어요` : '아직 공지가 없어요'))
+          + '<button class="btn ghost block" data-fb style="margin:20px 0 8px">💌 피드백 보내기</button>';
+        box.querySelector('[data-fb]').onclick = () => openFeedback();
         stagger(box.children);
       };
       async function refresh() {

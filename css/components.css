@@ -418,3 +418,11 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 .rec-level-ends { display: flex; justify-content: space-between; margin-top: 6px; font-size: 11px; color: var(--text-3); font-weight: 700; }
 .rec-amount input.sec { width: 76px; }
 .rec-amount { gap: 4px; }
+
+/* 피드백 · 세부 종목 */
+.fb-item { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.fb-text { margin-top: 8px; white-space: pre-wrap; word-break: keep-all; line-height: 1.6; }
+.rec-items { margin: -2px 0 14px; }
+.rec-items .grp { font-size: 12px; font-weight: 800; color: var(--text-3); margin: 8px 0 6px; }
+.rec-items .chips { flex-wrap: wrap; }
+.rec-items .chip.on { background: var(--crimson); color: #fff; border-color: var(--crimson); }

@@ -99,3 +99,13 @@ test('record summary reads minutes and seconds, intensity out of 10', async () =
   const alpha = n => Number(intensityColor(n).match(/([\d.]+)\)$/)[1]);
   assert.ok(alpha(1) < alpha(5) && alpha(5) < alpha(10));
 });
+
+test('records offer the same sub-exercises as challenges, incl. spinning kicks', async () => {
+  const { itemsFor, workoutSummary } = await import('../js/core/catalog.js');
+  const kicks = itemsFor('kick').flatMap(g => g.items);
+  for (const k of ['턴차기', '뒤후려차기', '540', '720', '역턴', '돌3방', '앞3방', '가위3방', '옆3방']) assert.ok(kicks.includes(k), k);
+  const poom = itemsFor('poomsae').flatMap(g => g.items);
+  for (const k of ['태극 1장', '태극 2장', '태백', '평원']) assert.ok(poom.includes(k), k);
+  assert.deepEqual(itemsFor('run'), []);
+  assert.equal(workoutSummary({ kind: 'kick', amount: 1800, unit: 'sec', intensity: 7, items: ['540', '턴차기'] }), '540 · 턴차기 · 30분 · 강도 7');
+});

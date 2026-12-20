@@ -127,6 +127,13 @@ alter table posts add column if not exists workout jsonb;
 alter table posts add column if not exists work_date date;
 alter table posts add column if not exists entry_id uuid references entries on delete cascade;
 create index if not exists posts_work_date_idx on posts (work_date);
+-- 피드백: 회원이 보내고 사범님만 읽는다. 탈퇴하면 함께 지워진다.
+create table if not exists feedback (
+  id uuid primary key default gen_random_uuid(),
+  member_id uuid not null references members on delete cascade,
+  text text not null check (char_length(text) between 1 and 1000),
+  created_at timestamptz not null default now()
+);
 alter table notices drop constraint if exists notices_category_check;
 alter table notices add constraint notices_category_check check (category in ('공지', '훈련', '이벤트', '정보'));
 alter table notices drop constraint if exists notices_title_check;
@@ -469,10 +476,11 @@ begin
 end $$;
 
 -- ───────────────────────── 커뮤니티
+drop function if exists log_workout(text, numeric, int, text, text[], date);   -- 예전 모양(세부 종목 없음)
 create or replace function log_workout(p_kind text, p_amount numeric, p_intensity int default 5, p_memo text default '',
-  p_photos text[] default '{}', p_date date default null) returns jsonb
+  p_photos text[] default '{}', p_date date default null, p_items text[] default '{}') returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
-declare m members := _approved(); p posts; ph text; u text; cap numeric; amt numeric; d date := coalesce(p_date, kst_today());
+declare m members := _approved(); p posts; ph text; u text; cap numeric; amt numeric; d date := coalesce(p_date, kst_today()); w jsonb; its text[];
 begin
   -- 시간은 초(분·초로 입력), 러닝은 km(소수 한 자리)
   u := case when p_kind in ('poomsae', 'kyorugi', 'kick', 'fitness', 'etc') then 'sec' when p_kind = 'run' then 'km' end;
@@ -486,9 +494,15 @@ begin
   foreach ph in array coalesce(p_photos, '{}') loop
     if split_part(ph, '/', 1) <> m.id::text then raise exception '사진 경로가 올바르지 않아요'; end if;
   end loop;
+  w := jsonb_build_object('kind', p_kind, 'amount', amt, 'unit', u, 'intensity', case when p_intensity between 1 and 10 then p_intensity else 5 end);
+  -- 세부 종목(챌린지 종목과 같은 목록): 공백 정리 · 중복 제거 · 30자 · 최대 8개
+  select coalesce(array_agg(x order by o), '{}') into its from (
+    select x, min(o) as o from (select left(trim(v), 30) as x, o from unnest(coalesce(p_items, '{}')) with ordinality as t(v, o)) a
+    where x <> '' group by x) b;
+  its := its[1:8];
+  if cardinality(its) > 0 then w := w || jsonb_build_object('items', to_jsonb(its)); end if;
   insert into posts (member_id, text, photos, workout, work_date)
-  values (m.id, left(trim(coalesce(p_memo, '')), 200), coalesce(p_photos, '{}'),
-    jsonb_build_object('kind', p_kind, 'amount', amt, 'unit', u, 'intensity', case when p_intensity between 1 and 10 then p_intensity else 5 end), d)
+  values (m.id, left(trim(coalesce(p_memo, '')), 200), coalesce(p_photos, '{}'), w, d)
   returning * into p;
   return to_jsonb(p);
 end $$;
@@ -605,6 +619,16 @@ end $$;
 create or replace function pin_notice(notice_id uuid, p_pinned boolean) returns void language plpgsql security definer set search_path = public, extensions as $$
 begin perform _coach(); update notices set pinned = coalesce(p_pinned, false) where id = notice_id; end $$;
 
+create or replace function send_feedback(p_text text) returns void language plpgsql security definer set search_path = public, extensions as $$
+declare m members := _approved();
+begin
+  if coalesce(trim(p_text), '') = '' then raise exception '내용을 적어 주세요'; end if;
+  insert into feedback (member_id, text) values (m.id, left(trim(p_text), 1000));
+end $$;
+
+create or replace function remove_feedback(feedback_id uuid) returns void language plpgsql security definer set search_path = public, extensions as $$
+begin perform _coach(); delete from feedback where id = feedback_id; end $$;
+
 create or replace function remove_notice(notice_id uuid) returns void language plpgsql security definer set search_path = public, extensions as $$
 begin perform _coach(); delete from notices where id = notice_id; end $$;
 
@@ -705,11 +729,12 @@ alter table reports enable row level security;
 alter table notices enable row level security;
 alter table notifications enable row level security;
 alter table auth_fails enable row level security;
+alter table feedback enable row level security;
 
 -- 직접 쓰기는 막고 읽기만 허용. pin_hash 같은 열은 아예 못 읽게 열 단위로 권한을 준다.
 revoke all on all tables in schema public from anon, authenticated;
 grant select (id, nickname, grade, cls, rank, role, status, created_at) on members to authenticated;
-grant select on challenges, participations, entries, posts, cheers, comments, notices, notifications to authenticated;
+grant select on challenges, participations, entries, posts, cheers, comments, notices, notifications, feedback to authenticated;
 
 drop policy if exists r_members on members;
 create policy r_members on members for select to authenticated using (is_approved() or id = current_member_id());
@@ -729,6 +754,8 @@ drop policy if exists r_notices on notices;
 create policy r_notices on notices for select to authenticated using (is_approved());
 drop policy if exists r_notifs on notifications;
 create policy r_notifs on notifications for select to authenticated using (member_id = current_member_id());
+drop policy if exists r_feedback on feedback;
+create policy r_feedback on feedback for select to authenticated using (is_coach());
 
 revoke all on all functions in schema public from public, anon;
 grant execute on all functions in schema public to authenticated;

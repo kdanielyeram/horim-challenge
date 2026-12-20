@@ -4,7 +4,7 @@ import { router } from '../ui/router.js';
 import { sheet, stamp, toast, spring, shake, busy, drawCheck } from '../ui/motion.js';
 import { esc, on, avatar } from '../ui/dom.js';
 import { todayKST, addDays, backfillChoices, canRecordOn, labelOf, recordDate } from '../core/dates.js';
-import { describe, goalText, dailyAmount, fmtAmount, categoryOf, WORKOUT_KINDS, workoutKind, intensityColor, INTENSITY_MAX, INTENSITY_MID } from '../core/catalog.js';
+import { describe, goalText, dailyAmount, fmtAmount, categoryOf, WORKOUT_KINDS, workoutKind, intensityColor, INTENSITY_MAX, INTENSITY_MID, itemsFor, MAX_ITEMS } from '../core/catalog.js';
 import { prepare, MAX_PHOTOS } from '../ui/image.js';
 import { completedDates, progressOf, isDayComplete } from '../core/scoring.js';
 import { state } from '../state.js';
@@ -65,6 +65,7 @@ export async function openRecord({ partId = null, date = null } = {}) {
   let mins = '';
   let secs = '';
   let level = INTENSITY_MID;
+  let picked = [];   // 세부 종목(챌린지 종목 목록과 같음), 여러 개
   let memo = '';
   const photos = [];   // { blob, url }
 
@@ -91,6 +92,8 @@ export async function openRecord({ partId = null, date = null } = {}) {
                <div class="quick">${(x.ch.unit === 'km' ? [1, 3, 5] : x.ch.unit === 'sec' ? [30, 60, 120] : [10, 30, 50, 100]).map(n => `<button data-add="${n}">+${n}</button>`).join('')}</div>`}
           </div>` : ''}`
       : `
+        ${itemsFor(kind).length ? `<div class="rec-items" data-nodrag><p class="tiny faint">세부 종목 · 여러 개 고를 수 있어요 (선택)</p>${itemsFor(kind).map(g => `<p class="grp">${esc(g.label)}</p>
+          <div class="chips">${g.items.map(it => `<button class="chip ${picked.includes(it) ? 'on' : ''}" data-item="${esc(it)}">${esc(it)}</button>`).join('')}</div>`).join('')}</div>` : ''}
         ${k.unit === 'km'
           ? `<div class="rec-amount"><input name="amount" type="number" inputmode="decimal" min="0" step="0.1" placeholder="0" value="${esc(amount)}" aria-label="거리"><span>km</span></div>
              <div class="quick">${[1, 3, 5, 10].map(n => `<button data-add="${n}">+${n}km</button>`).join('')}</div>`
@@ -116,7 +119,14 @@ export async function openRecord({ partId = null, date = null } = {}) {
   paint();
   const s = sheet({ title: '기록하기', content: body, tall: false });
   on(body, '[data-date]', 'click', (e, b) => { keep(); curDate = b.dataset.date; paint(); });
-  on(body, '[data-kind]', 'click', (e, b) => { keep(); if (b.dataset.kind !== kind) amount = ''; kind = b.dataset.kind; paint(); });
+  on(body, '[data-kind]', 'click', (e, b) => { keep(); if (b.dataset.kind !== kind) { amount = ''; picked = []; } kind = b.dataset.kind; paint(); });
+  on(body, '[data-item]', 'click', (e, b) => {
+    const it = b.dataset.item;
+    if (picked.includes(it)) picked = picked.filter(x => x !== it);
+    else if (picked.length >= MAX_ITEMS) { shake(b); toast(`세부 종목은 ${MAX_ITEMS}개까지 고를 수 있어요`); return; }
+    else picked.push(it);
+    b.classList.toggle('on', picked.includes(it));   // 다시 그리지 않고 그 자리에서만 바꾼다(스크롤 유지)
+  });
   // 분·초: +버튼은 더하고, 60초를 넘으면 분으로 올린다
   const setClock = total => {
     total = Math.max(0, Math.min(36000, Math.round(total)));
@@ -152,7 +162,7 @@ export async function openRecord({ partId = null, date = null } = {}) {
         const km = workoutKind(kind).unit === 'km';
         const value = km ? Number(amount) : clockNow();
         if (!(value > 0)) { busy(btn, false); shake(body.querySelector('.rec-amount')); toast(km ? '몇 km 했는지 적어 주세요' : '몇 분 몇 초 했는지 적어 주세요'); return; }
-        await api.workouts.log({ kind, amount: value, intensity: level, memo, photos: photos.map(p => p.blob), date: day });
+        await api.workouts.log({ kind, items: picked, amount: value, intensity: level, memo, photos: photos.map(p => p.blob), date: day });
         localStorage.setItem(LAST_KIND, kind);
       }
       drawCheck(btn, '기록했어요');

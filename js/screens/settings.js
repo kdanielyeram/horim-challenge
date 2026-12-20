@@ -10,6 +10,7 @@ import { relTime } from '../core/dates.js';
 import { state, refreshMe, isCoach } from '../state.js';
 import { changed, segControl } from './shared.js';
 import { enterApp } from './onboarding.js';
+import { openFeedback, openFeedbackInbox, INSTAGRAM } from './feedback.js';
 
 // 앱 점검: 뒤로 가기 문제를 원격으로 찾기 위한 화면(캡처해서 보내 주면 된다)
 function checkSheet() {
@@ -53,7 +54,7 @@ export function registerSettings() {
         el.innerHTML = `${header({ title: '설정' })}
           <section class="card row press" style="gap:14px" data-go="my-status">${avatar(me.nickname, 56)}<div class="grow"><h2>${esc(me.nickname)}</h2>
             <p class="small muted">${esc(me.grade)} · ${esc(me.cls)}${me.rank ? ` · ${esc(me.rank)}` : ''}${me.role === 'coach' ? ' · <b style="color:var(--accent)">사범</b>' : ''}</p></div></section>
-          ${isCoach() ? '<div class="section-title"><h2>사범 관리</h2></div><div class="card flat" style="padding:0 14px"><button class="menu-item" data-go="admin">🛡 회원 · 공지 · 오늘 현황</button></div>' : ''}
+          ${isCoach() ? '<div class="section-title"><h2>사범 관리</h2></div><div class="card flat" style="padding:0 14px"><button class="menu-item" data-go="admin">🛡 회원 · 공지 · 오늘 현황</button><button class="menu-item" data-act="inbox">📥 받은 피드백</button></div>' : ''}
           <div class="section-title"><h2>내 계정</h2></div>
           <div class="card flat" style="padding:0 14px">
             <button class="menu-item" data-go="settings-profile">내 정보 고치기</button>
@@ -63,6 +64,8 @@ export function registerSettings() {
           <div class="section-title"><h2>정보</h2></div>
           <div class="card flat" style="padding:0 14px">
             <button class="menu-item" data-go="notices">📢 공지사항</button>
+            <button class="menu-item" data-act="feedback">💌 피드백 보내기</button>
+            <a class="menu-item" href="${INSTAGRAM}" target="_blank" rel="noopener">📷 호림태권도 인스타그램</a>
             <button class="menu-item" data-act="privacy">개인정보 안내</button>
             <button class="menu-item" data-act="check">🔧 앱 점검 (뒤로 가기)</button>
             <button class="menu-item" data-act="install">홈 화면에 앱으로 추가하는 법</button>
@@ -79,6 +82,8 @@ export function registerSettings() {
       on(el, '[data-act]', 'click', async (e, b) => {
         const a = b.dataset.act;
         if (a === 'privacy') privacySheet();
+        if (a === 'feedback') openFeedback();
+        if (a === 'inbox') openFeedbackInbox();
         if (a === 'check') checkSheet();
         if (a === 'install') {
           const d = document.createElement('div');

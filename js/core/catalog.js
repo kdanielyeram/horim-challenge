@@ -30,6 +30,8 @@ export const CATALOG = [
     groups: [
       { id: 'kicks', label: '기본발차기', sided: true, units: ['reps'],
         items: ['앞차기', '옆차기', '돌려차기', '내려차기', '뒤차기', '후려차기', '뒤후려차기', '턴차기', '나래차기'] },
+      { id: 'spin', label: '회전 · 도약 발차기', units: ['reps'],
+        items: ['회전발차기', '도약발차기', '540', '720', '역턴', '돌3방', '앞3방', '가위3방', '옆3방'] },
       { id: 'poomsae-geup', label: '품새 · 유급자', units: ['reps'],
         items: ['태극 1장', '태극 2장', '태극 3장', '태극 4장', '태극 5장', '태극 6장', '태극 7장', '태극 8장'] },
       { id: 'poomsae-dan', label: '품새 · 유단자', units: ['reps'],
@@ -148,11 +150,18 @@ export const clock = sec => { const m = Math.floor(sec / 60), s = Math.round(sec
 export const workoutKind = key => WORKOUT_KINDS.find(k => k.key === key) || null;
 const num = n => (Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10));
 // 피드 한 줄: "40분 30초 · 강도 7" / "5.5km · 강도 4" / 챌린지 "오늘 몫 완료"
+// 기록하기의 세부 종목 = 챌린지 종목 목록과 같은 것
+const KIND_GROUPS = { poomsae: ['poomsae-geup', 'poomsae-dan'], kick: ['kicks', 'spin'], kyorugi: ['kyorugi'], fitness: ['reps', 'hold', 'lifts'], etc: ['wod'], run: [] };
+export const MAX_ITEMS = 8;
+export function itemsFor(kind) {
+  const ids = KIND_GROUPS[kind] || [];
+  return CATALOG.flatMap(c => c.groups).filter(g => ids.includes(g.id)).map(g => ({ label: g.label, items: g.items }));
+}
 export function workoutSummary(w) {
   if (!w) return '';
   if (w.kind === 'challenge') {
     const u = { reps: '회', sec: '초', km: 'km', kg: 'kg' }[w.unit];
     return w.daily ? '오늘 몫 완료' : u ? `${num(w.amount)}${u}` : '완료';
   }
-  return `${w.unit === 'km' ? `${num(w.amount)}km` : clock(w.amount)} · 강도 ${w.intensity || INTENSITY_MID}`;
+  return `${w.items?.length ? `${w.items.join(' · ')} · ` : ''}${w.unit === 'km' ? `${num(w.amount)}km` : clock(w.amount)} · 강도 ${w.intensity || INTENSITY_MID}`;
 }

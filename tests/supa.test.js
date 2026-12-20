@@ -152,7 +152,7 @@ test('a workout record goes to the server as one log_workout call and comes back
   const api = await createSupa({ client: c });
   const p = await api.workouts.log({ kind: 'poomsae', amount: 40, intensity: 3, memo: '고려', date: '2026-12-19' });
   const call = c.calls.find(x => x.rpc === 'log_workout');
-  assert.deepEqual(call.args, { p_kind: 'poomsae', p_amount: 40, p_intensity: 3, p_memo: '고려', p_photos: [], p_date: '2026-12-19' });
+  assert.deepEqual(call.args, { p_kind: 'poomsae', p_amount: 40, p_intensity: 3, p_memo: '고려', p_photos: [], p_date: '2026-12-19', p_items: [] });
   assert.deepEqual(p.workout, { kind: 'poomsae', amount: 40, unit: 'min', intensity: 3 });
   assert.equal(p.workDate, '2026-12-19');
   assert.equal(p.late, true);

@@ -441,3 +441,29 @@ test('home shows how many students trained today', async () => {
   assert.equal(t.total, 1);
   assert.deepEqual(t.names, ['민준']);
 });
+
+test('a record keeps the chosen sub-exercises (cleaned, at most 8)', async () => {
+  const { api } = await setup();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  const p = await api.workouts.log({ kind: 'kick', amount: 600, intensity: 6, items: [' 540 ', '턴차기', '', '540', 'x'.repeat(40)] });
+  assert.deepEqual(p.workout.items, ['540', '턴차기', 'x'.repeat(30)]);
+  const many = await api.workouts.log({ kind: 'poomsae', amount: 600, items: Array.from({ length: 12 }, (_, i) => `태극 ${i}장`) });
+  assert.equal(many.workout.items.length, 8);
+  const none = await api.workouts.log({ kind: 'run', amount: 3 });
+  assert.equal(none.workout.items, undefined);
+});
+
+test('feedback: students send, only coaches read and clear it', async () => {
+  const { api } = await setup();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  await assert.rejects(api.feedback.send('   '), /내용/);
+  await api.feedback.send('기록에 줄넘기도 넣어 주세요');
+  await assert.rejects(api.feedback.list(), /사범님만/);
+  await api.auth.logout();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  const [f] = await api.feedback.list();
+  assert.equal(f.text, '기록에 줄넘기도 넣어 주세요');
+  assert.equal(f.author.nickname, '민준');
+  await api.feedback.remove(f.id);
+  assert.equal((await api.feedback.list()).length, 0);
+});

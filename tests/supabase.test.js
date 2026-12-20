@@ -426,3 +426,18 @@ test('log_workout: checked kind, amount, date and photo folder; posts a record',
   assert.equal(p.work_date, d);
   assert.deepEqual(await rpc(U.coach, 'remove_post', { post_id: p.id }), [`${cid}/r.jpg`]);
 });
+
+test('log_workout keeps sub-exercises; feedback is readable by coaches only', async () => {
+  await rpc(U.coach, 'admin_set_join_code', { code: '0000' });
+  const p = await rpc(U.coach, 'log_workout', { p_kind: 'kick', p_amount: 600, p_items: `{" 540 ",턴차기,"",540}` });
+  assert.deepEqual(p.workout.items, ['540', '턴차기']);
+  await rpc(U.coach, 'remove_post', { post_id: p.id });
+  const r = await rpc(U.coach, 'log_workout', { p_kind: 'run', p_amount: 3 });
+  assert.equal(r.workout.items, undefined);
+  await rpc(U.coach, 'remove_post', { post_id: r.id });
+  await rejects(rpc(U.coach, 'send_feedback', { p_text: '  ' }), /내용/);
+  await rpc(U.coach, 'send_feedback', { p_text: '좋아요' });
+  const rows = await as(U.coach, 'select text from feedback');
+  assert.deepEqual(rows.map(x => x.text), ['좋아요']);
+  assert.equal((await as(U.stranger, 'select text from feedback')).length, 0);   // 회원이 아니면 안 보임
+});

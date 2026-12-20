@@ -74,6 +74,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
     db.entries = db.entries.filter(e => !partIds.has(e.participationId));
     db.parts = db.parts.filter(p => p.memberId !== memberId);
     db.notifs = db.notifs.filter(n => n.memberId !== memberId && n.fromId !== memberId);
+    db.feedback = (db.feedback || []).filter(f => f.memberId !== memberId);
     db.members = db.members.filter(m => m.id !== memberId);
   };
   const dayDone = (db, part, ch, date) => {
@@ -288,7 +289,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
     },
 
     workouts: {
-      async log({ kind, amount, intensity = 5, memo = '', photos = [], date = null }) {
+      async log({ kind, amount, intensity = 5, memo = '', photos = [], date = null, items = [] }) {
         const db = load();
         const me = needApproved(db);
         const k = workoutKind(kind);
@@ -308,6 +309,8 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         const lv = Number.isInteger(Number(intensity)) && intensity >= 1 && intensity <= 10 ? Number(intensity) : 5;
         const p = { id: uid(), memberId: me.id, text: String(memo).trim().slice(0, 200), photos: paths, challengeTag: null, hidden: false, createdAt: iso(), workDate: d,
           workout: { kind: k.key, amount: n, unit: k.unit, intensity: lv } };
+        const its = [...new Set((items || []).map(x => String(x).trim().slice(0, 30)).filter(Boolean))].slice(0, 8);
+        if (its.length) p.workout.items = its;
         db.posts.push(p);
         save(db);
         return postView(db, p, me);
@@ -320,6 +323,28 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         const ids = new Set(db.posts.filter(p => !p.hidden && p.workout && p.workDate === t).map(p => p.memberId));
         const names = students.filter(m => ids.has(m.id)).map(m => m.nickname);
         return { count: names.length, total: students.length, names };
+      },
+    },
+
+    feedback: {
+      async send(text) {
+        const db = load();
+        const me = needApproved(db);
+        const t = String(text || '').trim();
+        if (!t) fail('내용을 적어 주세요');
+        (db.feedback ||= []).push({ id: uid(), memberId: me.id, text: t.slice(0, 1000), createdAt: iso() });
+        save(db);
+      },
+      async list() {
+        const db = load();
+        needCoach(db);
+        return (db.feedback || []).slice().reverse().map(f => ({ ...f, author: pub(db.members.find(m => m.id === f.memberId)) || null }));
+      },
+      async remove(id) {
+        const db = load();
+        needCoach(db);
+        db.feedback = (db.feedback || []).filter(f => f.id !== id);
+        save(db);
       },
     },
 

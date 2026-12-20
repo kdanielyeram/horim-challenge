@@ -113,11 +113,19 @@ export async function createSupa({ url, key, client } = {}) {
 
   const api = {
     mode: 'server',
+    feedback: {
+      send: text => call('send_feedback', { p_text: String(text || '') }),
+      async list() {
+        const [list, members] = await Promise.all([rows(sb.from('feedback').select('*').order('created_at', { ascending: false }).limit(200)), memberMap()]);
+        return list.map(f => ({ id: f.id, memberId: f.member_id, text: f.text, createdAt: f.created_at, author: members.get(f.member_id) || null }));
+      },
+      remove: id => call('remove_feedback', { feedback_id: id }),
+    },
     workouts: {
-      async log({ kind, amount, intensity = 5, memo = '', photos = [], date = null }) {
+      async log({ kind, amount, intensity = 5, memo = '', photos = [], date = null, items = [] }) {
         const paths = await upload(photos);
         try {
-          const p = await call('log_workout', { p_kind: kind, p_amount: Number(amount), p_intensity: Number(intensity), p_memo: memo, p_photos: paths, p_date: date });
+          const p = await call('log_workout', { p_kind: kind, p_amount: Number(amount), p_intensity: Number(intensity), p_memo: memo, p_photos: paths, p_date: date, p_items: items });
           return api.posts.get(p.id);
         } catch (e) {
           await removePhotos(paths).catch(() => {});
