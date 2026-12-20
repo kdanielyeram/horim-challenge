@@ -55,3 +55,9 @@ test('launch screen is in the page itself (no gap after the phone\'s icon screen
   const ms = Number(app.match(/SPLASH_MS = (\d+)/)[1]);
   assert.ok(ms <= 1600, `launch screen too long: ${ms}ms`);
 });
+
+test('tab bar never relies on a blurred see-through layer in dark mode (Android drops it)', () => {
+  const css = readFileSync(new URL('css/components.css', root), 'utf8');
+  assert.match(css, /:root\[data-theme="dark"\] \.tabbar \{[^}]*backdrop-filter: none/);
+  assert.match(css, /:root:not\(\[data-theme="light"\]\) \.tabbar \{[^}]*backdrop-filter: none/);
+});

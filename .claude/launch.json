@@ -1,6 +1,28 @@
 {
   "version": "0.0.1",
   "configurations": [
-    { "name": "horim-challenge", "runtimeExecutable": "python3", "runtimeArgs": ["-m", "http.server", "5178", "--bind", "127.0.0.1"], "port": 5178 }
+    {
+      "name": "horim-challenge",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "5178",
+        "--bind",
+        "127.0.0.1"
+      ],
+      "port": 5178
+    },
+    {
+      "name": "horim-demo",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "-I",
+        "/private/tmp/claude-501/s/898214441467/scratchpad/nocache_server2.py",
+        "/private/tmp/claude-501/s/898214441467/scratchpad/demo-app",
+        "5179"
+      ],
+      "port": 5179
+    }
   ]
 }
