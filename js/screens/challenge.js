@@ -126,19 +126,23 @@ export function registerChallenge() {
       const paintGoal = () => {
         const g = groupOf();
         if (!f('exercise').value) return;
-        const units = f('mode').value === 'total' ? (g?.units || ['reps']).filter(u => u !== 'done' && u !== 'kg') : (g?.units || ['reps', 'sec', 'done']);
+        // 직접 적은 종목은 어떤 방식이든 고를 수 있게
+        const units = f('mode').value === 'total' ? (g?.units || ['reps', 'sec', 'km']).filter(u => u !== 'done' && u !== 'kg') : (g?.units || ['reps', 'sec', 'km', 'done']);
         const unitsAll = units.length ? units : ['reps'];
         if (!unitsAll.includes(f('unit').value)) f('unit').value = unitsAll[0];
         const label = { reps: '횟수 × 세트', sec: '시간', km: '거리', kg: '무게 × 횟수 × 세트', done: '완료만 체크' };
+        // 시간은 분과 초로 나눠 적는다 (30분을 1800초로 계산하지 않아도 되게)
+        const t0 = Number(draftVals.target ?? form.elements.target?.value) || 0;
+        const clockIn = ph => `<input type="hidden" name="target" value="${t0 || ''}"><div class="field"><span>${ph}</span><div class="row" style="gap:10px"><div class="row grow"><input class="input" name="tMin" type="number" inputmode="numeric" min="0" value="${t0 >= 60 ? Math.floor(t0 / 60) : ''}"><span class="muted">분</span></div><div class="row grow"><input class="input" name="tSec" type="number" inputmode="numeric" min="0" max="59" value="${t0 % 60 || ''}"><span class="muted">초</span></div></div></div>`;
         el.querySelector('.unit-box').innerHTML = unitsAll.length > 1 ? `<span>세는 방식</span><div class="chips">${unitsAll.map(u => `<button type="button" class="chip ${u === f('unit').value ? 'on' : ''}" data-unit="${u}">${f('mode').value === 'total' && u === 'reps' ? '총 횟수' : label[u]}</button>`).join('')}</div>` : '';
         const u = f('unit').value;
         const keep = n => esc(draftVals[n] ?? form.elements[n]?.value ?? '');
         const num = (n, ph, unit) => `<label class="field grow"><span>${ph}</span><div class="row"><input class="input" name="${n}" type="number" inputmode="decimal" min="0" value="${keep(n)}"><span class="muted">${unit}</span></div></label>`;
         let html = '';
-        if (f('mode').value === 'total') html = num('target', '기간 안에 채울 목표', u === 'sec' ? '초' : u === 'km' ? 'km' : '회');
+        if (f('mode').value === 'total') html = u === 'sec' ? clockIn('기간 안에 채울 시간') : num('target', '기간 안에 채울 목표', u === 'km' ? 'km' : '회');
         else if (u === 'reps') html = `<div class="row" style="gap:10px">${num('perSet', '한 세트', '회')}${num('sets', '세트', '세트')}</div>`;
         else if (u === 'kg') html = `${num('weight', '무게', 'kg')}<div class="row" style="gap:10px">${num('perSet', '한 세트', '회')}${num('sets', '세트', '세트')}</div>`;
-        else if (u === 'sec') html = num('target', '하루 목표 시간', '초');
+        else if (u === 'sec') html = clockIn('하루 목표 시간');
         else if (u === 'km') html = num('target', '하루 목표 거리', 'km');
         else html = '<p class="small muted">하루에 한 번 했다/안 했다만 체크해요.</p>';
         el.querySelector('.goal-box').innerHTML = html;
@@ -215,12 +219,13 @@ export function registerChallenge() {
         setTimeout(() => el.querySelector('.sec-ex').scrollIntoView({ behavior: 'smooth', block: 'start' }), 120);
       });
       on(el, '[data-ex]', 'click', (e, b) => {
+        if (f('group').value !== b.dataset.group) f('unit').value = '';   // 다른 묶음 종목이면 그 종목의 기본 세는 방식으로
         f('exercise').value = b.dataset.ex; f('group').value = b.dataset.group; form.elements.customEx.value = '';
         paintEx(); paintGoal(); paintPreview(); d.save();
       });
       form.elements.customEx.addEventListener('input', e => {
         const v = e.target.value.trim();
-        if (v) { f('exercise').value = v; f('group').value = groupOf()?.id || categoryOf(f('category').value)?.groups.at(-1).id; el.querySelectorAll('[data-ex]').forEach(c => c.classList.remove('on')); paintGoal(); }
+        if (v) { f('exercise').value = v; f('group').value = ''; el.querySelectorAll('[data-ex]').forEach(c => c.classList.remove('on')); paintGoal(); }
         paintPreview();
       });
       on(el, '[data-side]', 'click', (e, b) => { f('side').value = b.dataset.side; paintEx(); paintPreview(); d.save(); });
@@ -229,7 +234,9 @@ export function registerChallenge() {
       on(el, '[data-cls]', 'click', (e, b) => { f('cls').value = b.dataset.cls; el.querySelectorAll('[data-cls]').forEach(c => c.classList.toggle('on', c === b)); paintPreview(); d.save(); });
       on(el, '[data-mid]', 'click', (e, b) => { const id = b.dataset.mid; invite.has(id) ? invite.delete(id) : invite.add(id); b.classList.toggle('on'); syncInvite(); paintPreview(); });
       el.querySelector('[data-search]')?.addEventListener('input', e => paintPeople(e.target.value.trim()));
-      form.addEventListener('input', e => { if (e.target.name === 'days') el.querySelectorAll('[data-days]').forEach(c => c.classList.toggle('on', c.dataset.days === e.target.value)); paintPreview(); });
+      form.addEventListener('input', e => {
+        if (e.target.name === 'tMin' || e.target.name === 'tSec') f('target').value = (Number(f('tMin').value) || 0) * 60 + Math.min(59, Number(f('tSec').value) || 0) || '';
+        if (e.target.name === 'days') el.querySelectorAll('[data-days]').forEach(c => c.classList.toggle('on', c.dataset.days === e.target.value)); paintPreview(); });
 
       el.querySelector('[data-act=create]').onclick = async e => {
         const o = build();

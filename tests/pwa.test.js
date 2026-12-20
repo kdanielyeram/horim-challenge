@@ -56,8 +56,10 @@ test('launch screen is in the page itself (no gap after the phone\'s icon screen
   assert.ok(ms <= 1600, `launch screen too long: ${ms}ms`);
 });
 
-test('tab bar never relies on a blurred see-through layer in dark mode (Android drops it)', () => {
-  const css = readFileSync(new URL('css/components.css', root), 'utf8');
-  assert.match(css, /:root\[data-theme="dark"\] \.tabbar \{[^}]*backdrop-filter: none/);
-  assert.match(css, /:root:not\(\[data-theme="light"\]\) \.tabbar \{[^}]*backdrop-filter: none/);
+test('the app frame is pinned to the screen and the page itself never scrolls (tab bar stays on screen)', () => {
+  const css = readFileSync(new URL('css/base.css', root), 'utf8');
+  // 폰마다 100dvh 를 다르게 재서 틀이 화면보다 길어지면, 화면 끝에서 페이지 전체가 밀려 아래 탭이 화면 밖으로 숨었다
+  assert.match(css, /#app \{[^}]*position: fixed;[^}]*inset: 0;/);
+  assert.doesNotMatch(css, /#app \{[^}]*height: 100dvh/);
+  assert.match(css, /html, body \{[^}]*overflow: hidden;/);
 });

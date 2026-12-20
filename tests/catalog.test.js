@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CATALOG, GRADES, CLASSES, validateChallenge, describe, dailyAmount, DIVISIONS, divisionOf, STUDENT_BELTS, ADULT_BELTS, beltsFor } from '../js/core/catalog.js';
+import { CATALOG, GRADES, CLASSES, validateChallenge, describe, dailyAmount, DIVISIONS, divisionOf, STUDENT_BELTS, ADULT_BELTS, beltsFor, itemsFor } from '../js/core/catalog.js';
 
 test('grades are exactly 중3 and up', () => {
   assert.deepEqual(GRADES, ['중3', '고1', '고2', '고3', '성인', '사범']);
@@ -106,6 +106,34 @@ test('records offer the same sub-exercises as challenges, incl. spinning kicks',
   for (const k of ['턴차기', '뒤후려차기', '540', '720', '역턴', '돌3방', '앞3방', '가위3방', '옆3방']) assert.ok(kicks.includes(k), k);
   const poom = itemsFor('poomsae').flatMap(g => g.items);
   for (const k of ['태극 1장', '태극 2장', '태백', '평원']) assert.ok(poom.includes(k), k);
-  assert.deepEqual(itemsFor('run'), []);
+  assert.deepEqual(itemsFor('run').flatMap(g => g.items), ['러닝', '인터벌 달리기', '걷기']);
   assert.equal(workoutSummary({ kind: 'kick', amount: 1800, unit: 'sec', intensity: 7, items: ['540', '턴차기'] }), '540 · 턴차기 · 30분 · 강도 7');
+});
+
+// 종목마다 알맞은 세는 방식이 첫 번째로 나와야 한다 (푸시업을 골라 이름만 턱걸이로 적는 일이 없게)
+const findEx = (cat, name) => CATALOG.find(c => c.id === cat).groups.find(g => g.items.includes(name));
+test('bodyweight has pull-ups and the right way to count each exercise', () => {
+  assert.equal(findEx('body', '턱걸이')?.units[0], 'reps');
+  assert.equal(findEx('body', '딥스')?.units[0], 'reps');
+  assert.equal(findEx('body', '매달리기')?.units[0], 'sec');
+  assert.equal(findEx('body', '플랭크')?.units[0], 'sec');
+  assert.equal(findEx('body', '줄넘기')?.units.includes('sec'), true);
+  assert.equal(findEx('gym', '랫풀다운')?.units[0], 'kg');
+  assert.equal(findEx('tkd', '다리 찢기')?.units[0], 'sec');
+  assert.equal(findEx('tkd', '쉐도우 겨루기')?.units[0], 'sec');
+  assert.equal(findEx('wod', '러닝')?.units[0], 'km');
+});
+
+test('no exercise name repeats inside one category, and every group has a counting method', () => {
+  for (const c of CATALOG) {
+    const names = c.groups.flatMap(g => g.items);
+    assert.equal(new Set(names).size, names.length, c.id);
+    for (const g of c.groups) assert.ok(g.units.length && g.units.every(u => ['reps', 'sec', 'km', 'kg', 'done'].includes(u)), g.id);
+  }
+});
+
+test('record sub-items for fitness include pull-ups and holds', () => {
+  const names = itemsFor('fitness').flatMap(g => g.items);
+  assert.ok(names.includes('턱걸이') && names.includes('플랭크'));
+  assert.ok(itemsFor('etc').flatMap(g => g.items).includes('다리 찢기'));
 });

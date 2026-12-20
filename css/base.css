@@ -1,5 +1,5 @@
 *, *::before, *::after { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; }
+html, body { margin: 0; height: 100%; overflow: hidden; }   /* 페이지 자체는 절대 스크롤하지 않는다(스크롤은 각 화면 안에서만) */
 body {
   font-family: var(--font);
   background: var(--bg);
@@ -31,11 +31,12 @@ h3 { font-size: 15px; font-weight: 700; }
 .hidden { display: none !important; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
+/* 앱 틀은 화면 네 모서리에 고정: 폰이 화면 높이를 어떻게 재든 틀이 화면보다 길어질 수 없다 → 아래 탭이 항상 화면 안 */
 #app {
-  position: relative;
+  position: fixed;
+  inset: 0;
   max-width: 520px;
   margin: 0 auto;
-  height: 100dvh;
   overflow: hidden;
   background: var(--bg);
 }

@@ -24,42 +24,57 @@ export const UNITS = {
   done: { label: '완료만 체크' },
 };
 
+// 종목은 '세는 방식'이 같은 것끼리 묶는다. units 의 첫 번째가 그 종목의 기본 방식이다.
 export const CATALOG = [
   {
     id: 'tkd', label: '태권도', icon: '🥋',
     groups: [
-      { id: 'kicks', label: '기본발차기', sided: true, units: ['reps'],
+      { id: 'kicks', label: '기본발차기', sided: true, units: ['reps', 'sec'],
         items: ['앞차기', '옆차기', '돌려차기', '내려차기', '뒤차기', '후려차기', '뒤후려차기', '턴차기', '나래차기'] },
       { id: 'spin', label: '회전 · 도약 발차기', units: ['reps'],
         items: ['회전발차기', '도약발차기', '540', '720', '역턴', '돌3방', '앞3방', '가위3방', '옆3방'] },
-      { id: 'poomsae-geup', label: '품새 · 유급자', units: ['reps'],
+      { id: 'poomsae-geup', label: '품새 · 유급자', units: ['reps', 'done'],
         items: ['태극 1장', '태극 2장', '태극 3장', '태극 4장', '태극 5장', '태극 6장', '태극 7장', '태극 8장'] },
-      { id: 'poomsae-dan', label: '품새 · 유단자', units: ['reps'],
+      { id: 'poomsae-dan', label: '품새 · 유단자', units: ['reps', 'done'],
         items: ['고려', '금강', '태백', '평원', '십진', '지태', '천권', '한수', '일여'] },
-      { id: 'kyorugi', label: '겨루기 · 기타', units: ['reps', 'sec'],
-        items: ['스텝', '미트 연속차기', '쉐도우 겨루기'] },
+      { id: 'kyorugi', label: '겨루기 · 시간', units: ['sec', 'reps'],
+        items: ['스텝', '미트 연속차기', '쉐도우 겨루기', '실전 겨루기'] },
+      { id: 'flex', label: '유연성 · 시간', units: ['sec'],
+        items: ['다리 찢기', '옆 찢기', '앉아 앞으로 숙이기', '나비 자세'] },
     ],
   },
   {
     id: 'body', label: '맨몸운동', icon: '💪',
     groups: [
-      { id: 'reps', label: '횟수', units: ['reps'],
-        items: ['푸시업', '버피', '스쿼트', '런지', '윗몸일으키기', '점프스쿼트', '마운틴클라이머'] },
-      { id: 'hold', label: '시간', units: ['sec'], items: ['플랭크', '월싯', '할로우홀드'] },
+      { id: 'upper', label: '상체 · 횟수', units: ['reps'],
+        items: ['푸시업', '무릎 푸시업', '턱걸이', '친업', '딥스', '파이크 푸시업', '인버티드 로우'] },
+      { id: 'lower', label: '하체 · 횟수', units: ['reps'],
+        items: ['스쿼트', '점프스쿼트', '런지', '점프런지', '카프레이즈', '박스점프'] },
+      { id: 'core', label: '복근 · 횟수', units: ['reps'],
+        items: ['윗몸일으키기', '크런치', '레그레이즈', '러시안 트위스트', 'V업'] },
+      { id: 'full', label: '전신 · 횟수나 시간', units: ['reps', 'sec'],
+        items: ['버피', '마운틴클라이머', '점핑잭', '하이니'] },
+      { id: 'hold', label: '버티기 · 시간', units: ['sec'],
+        items: ['플랭크', '사이드 플랭크', '월싯', '할로우홀드', '매달리기', 'L-싯'] },
+      { id: 'rope', label: '줄넘기 · 횟수나 시간', units: ['reps', 'sec'],
+        items: ['줄넘기', '2단 뛰기', '엇갈아 뛰기'] },
     ],
   },
   {
     id: 'gym', label: '헬스', icon: '🏋️',
     groups: [
-      { id: 'lifts', label: '종목', units: ['kg', 'reps'],
-        items: ['스쿼트', '데드리프트', '벤치프레스', '오버헤드프레스', '풀업', '로우'] },
+      { id: 'g-lower', label: '하체 · 무게', units: ['kg', 'reps'], items: ['바벨 스쿼트', '데드리프트', '레그프레스', '런지(중량)'] },
+      { id: 'g-push', label: '밀기 · 무게', units: ['kg', 'reps'], items: ['벤치프레스', '오버헤드프레스', '중량 딥스'] },
+      { id: 'g-pull', label: '당기기 · 무게', units: ['kg', 'reps'], items: ['바벨 로우', '랫풀다운', '중량 턱걸이'] },
+      { id: 'machine', label: '유산소 기구 · 시간이나 거리', units: ['sec', 'km'], items: ['사이클', '로잉머신', '천국의 계단', '트레드밀'] },
     ],
   },
   {
     id: 'wod', label: '프사오 · 와드 · 러닝', icon: '🔥',
     groups: [
-      { id: 'wod', label: '와드·수업', units: ['done', 'sec'], items: ['F45 수업', '오늘의 와드'] },
-      { id: 'run', label: '러닝', units: ['km', 'sec'], items: ['러닝'] },
+      { id: 'wod', label: '와드 · 수업', units: ['done', 'sec'], items: ['F45 수업', '오늘의 와드'] },
+      { id: 'run', label: '러닝 · 거리나 시간', units: ['km', 'sec'], items: ['러닝', '인터벌 달리기', '걷기'] },
+      { id: 'shuttle', label: '왕복달리기 · 횟수', units: ['reps'], items: ['왕복달리기', '계단 오르기'] },
     ],
   },
 ];
@@ -151,7 +166,7 @@ export const workoutKind = key => WORKOUT_KINDS.find(k => k.key === key) || null
 const num = n => (Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10));
 // 피드 한 줄: "40분 30초 · 강도 7" / "5.5km · 강도 4" / 챌린지 "오늘 몫 완료"
 // 기록하기의 세부 종목 = 챌린지 종목 목록과 같은 것
-const KIND_GROUPS = { poomsae: ['poomsae-geup', 'poomsae-dan'], kick: ['kicks', 'spin'], kyorugi: ['kyorugi'], fitness: ['reps', 'hold', 'lifts'], etc: ['wod'], run: [] };
+const KIND_GROUPS = { poomsae: ['poomsae-geup', 'poomsae-dan'], kick: ['kicks', 'spin'], kyorugi: ['kyorugi'], fitness: ['upper', 'lower', 'core', 'full', 'hold', 'rope', 'g-lower', 'g-push', 'g-pull'], etc: ['flex', 'wod', 'machine', 'shuttle'], run: ['run'] };
 export const MAX_ITEMS = 8;
 export function itemsFor(kind) {
   const ids = KIND_GROUPS[kind] || [];
