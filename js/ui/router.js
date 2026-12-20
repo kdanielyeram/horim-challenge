@@ -10,9 +10,7 @@ const overlayClosers = new Map();   // id → close(fromBack)
 let root, tabbar;
 let layers = [];                    // [{id, el, inst}] — 0번은 탭 루트
 let busy = Promise.resolve();
-let guardActivated = false;
 let depth = 0;                      // base 위로 쌓인 가드 수
-let hadInteraction = false;
 const listeners = new Set();
 
 export const router = {
@@ -29,11 +27,10 @@ export const router = {
       closed(id) { overlayClosers.delete(id); nav.closeOverlay(id); },
     });
     history.replaceState({ horim: 'base', i: 0 }, '');
-    pushGuard(false);
+    pushGuard();
     addEventListener('popstate', onPop);
     addEventListener('pointerdown', () => {
-      hadInteraction = true;
-      if (!guardActivated) pushGuard(true);
+      if (depth < GUARD_BUFFER) pushGuard();   // 만질 때 받침 채우기
     }, { capture: true });
     setupEdgeSwipe();
     nav = createNav({ home: rootId });
@@ -69,10 +66,15 @@ function hideKeyboard() { const a = document.activeElement; if (a && a !== docum
 
 function queue(fn) { busy = busy.then(fn).catch(e => console.error(e)); return busy; }
 
-function pushGuard(activated) {
-  depth += 1;
-  history.pushState({ horim: 'guard', i: depth }, '');
-  guardActivated = activated && hadInteraction;
+// 뒤로 가기 받침: 화면을 만질 때(사용자 동작 중) 미리 여러 칸 쌓아 둔다.
+// 크롬은 '사용자 동작 없이' 추가된 기록을 뒤로 가기 때 건너뛰어서, 뒤로 가기 처리 중에 새로 쌓으면
+// 손대지 않고 연달아 누를 때 앱이 갑자기 꺼질 수 있다. 그래서 받침은 만질 때만 채우고, 누를 땐 한 칸씩 쓴다.
+const GUARD_BUFFER = 8;
+function pushGuard() {
+  while (depth < GUARD_BUFFER) {
+    depth += 1;
+    history.pushState({ horim: 'guard', i: depth }, '');
+  }
 }
 
 function onPop(e) {
@@ -85,7 +87,7 @@ async function handleBack({ fromHistory = false } = {}) {
   const s = nav.state();
   const topOverlay = s.overlays[s.overlays.length - 1];
   const r = nav.back();
-  const keep = () => { if (fromHistory) pushGuard(false); };
+  const keep = () => { if (fromHistory && depth === 0) pushGuard(); };   // 받침이 다 떨어졌을 때만 다시 쌓는다
   switch (r.action) {
     case 'close-overlay': {
       keep();
@@ -107,7 +109,6 @@ async function handleBack({ fromHistory = false } = {}) {
     case 'to-home':
       keep();
       queue(() => renderTab(nav.state().tab, 'fade'));   // 로그인 전엔 첫 화면이 '홈'이다
-      if (r.hint) toast('홈 화면이에요 · 한 번 더 누르면 앱이 종료돼요');
       break;
     case 'exit-hint': keep(); toast('한 번 더 누르면 앱이 종료돼요'); break;
     case 'exit':

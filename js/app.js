@@ -21,9 +21,9 @@ let splash = null;
 if (firstOpen) {
   splash = document.createElement('div');
   splash.className = 'splash';
-  splash.innerHTML = '<img src="assets/logo-color.png" alt="호림태권도">';
+  splash.innerHTML = '<div class="splash-in"><img src="icons/splash-512.png" alt="호림태권도"><p>오늘 흘린 땀이 내일의 띠가 된다</p></div>';
   document.getElementById('app').append(splash);
-  splash.querySelector('img').animate(
+  splash.querySelector('.splash-in').animate(
     [{ opacity: 0, transform: 'scale(.94)' }, { opacity: 1, transform: 'scale(1)' }],
     { duration: 600, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'forwards' });
 }

@@ -1,5 +1,5 @@
 // 뒤로 가기 상태기계 (DOM 없음). 설계 8장 순서:
-// 시트/팝업 → 작성 중 확인 → 이전 화면 → 전에 보던 탭 → 홈 탭(종료 안내) → 2초 안에 한 번 더 = 종료
+// 시트/팝업 → 작성 중 확인 → 이전 화면 → 전에 보던 탭 → 홈 도착 → 홈에서 한 번 더(종료 안내) → 2초 안에 또 한 번 = 종료
 export const EXIT_WINDOW_MS = 2000;
 const TAB_HISTORY_MAX = 10;
 
@@ -41,8 +41,8 @@ export function createNav({ now = () => Date.now(), home = 'home' } = {}) {
         hintAt = t;
         return { action: 'exit-hint' };
       }
-      hintAt = now();   // 홈에 돌아왔다: "한 번 더 누르면 종료" 를 바로 알려 준다
-      return { action: 'to-home', hint: true };
+      hintAt = -Infinity;   // 홈에 도착만. 종료 안내는 홈에서 한 번 더 눌렀을 때
+      return { action: 'to-home' };
     },
   };
 }

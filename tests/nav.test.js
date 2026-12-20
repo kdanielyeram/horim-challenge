@@ -82,9 +82,11 @@ test('back walks through previously visited tabs, then home with exit hint', () 
   nav.switchTab('record');                     // 같은 탭을 다시 눌러도 기록이 늘지 않는다
   assert.deepEqual(nav.back(), { action: 'to-tab', tab: 'challenges' });
   assert.equal(nav.state().tab, 'challenges');
-  assert.deepEqual(nav.back(), { action: 'to-home', hint: true });   // 홈에 오면 "한 번 더 누르면 종료"
+  assert.deepEqual(nav.back(), { action: 'to-home' });   // 홈에 도착만 한다(여기서 바로 종료 준비 X)
   assert.equal(nav.state().tab, 'home');
-  now.adv(1000);
+  now.adv(500);
+  assert.equal(nav.back().action, 'exit-hint');           // 홈에서 한 번 더 → "한 번 더 누르면 종료"
+  now.adv(500);
   assert.equal(nav.back().action, 'exit');
 });
 
@@ -94,8 +96,7 @@ test('home in the middle of tab history is revisited without exiting', () => {
   nav.switchTab('community');
   nav.switchTab('home');
   assert.deepEqual(nav.back(), { action: 'to-tab', tab: 'community' });
-  assert.deepEqual(nav.back(), { action: 'to-home', hint: true });
-  now.adv(2500);
+  assert.deepEqual(nav.back(), { action: 'to-home' });
   assert.equal(nav.back().action, 'exit-hint');
 });
 
