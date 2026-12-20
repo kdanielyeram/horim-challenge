@@ -2,7 +2,7 @@
 import { DIVISIONS, workoutKind, workoutSummary } from '../core/catalog.js';
 import { api } from '../data/api.js';
 import { router } from '../ui/router.js';
-import { sheet, toast, confirm, pop, stagger, overlay } from '../ui/motion.js';
+import { sheet, toast, confirm, pop, stagger, overlay, burst, reduced } from '../ui/motion.js';
 import { esc, on, avatar, header, emptyState, el as h } from '../ui/dom.js';
 import { draft } from '../ui/draft.js';
 import { prepare, MAX_PHOTOS } from '../ui/image.js';
@@ -34,20 +34,25 @@ function postHTML(p, { full = false } = {}) {
 }
 
 // 사진 전체 화면으로 넘겨 보기
-export function openViewer(urls, index = 0, pid = '') {
+export function openViewer(urls, index = 0, pid = '', from = null) {
   const root = document.getElementById('sheet-root');
   const v = h(`<div class="viewer" role="dialog" aria-label="사진 보기"><button class="icon-btn" aria-label="닫기">✕</button>
     <div class="viewer-track">${urls.map((u, i) => `<img src="${u}" data-pid="${pid}" data-i="${i}" alt="">`).join('')}</div></div>`);
   root.append(v);
   const track = v.querySelector('.viewer-track');
   requestAnimationFrame(() => { track.scrollLeft = track.clientWidth * index; });
-  v.animate([{ opacity: 0, transform: 'scale(.96)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.22,1,.36,1)' });
+  // 누른 사진 자리에서 그대로 펼쳐진다
+  const r = from?.getBoundingClientRect();
+  if (r && !reduced()) {
+    v.style.transformOrigin = `${r.left + r.width / 2}px ${r.top + r.height / 2}px`;
+    v.animate([{ opacity: 0, transform: `scale(${Math.max(.15, r.width / innerWidth)})` }, { opacity: 1, transform: 'none' }], { duration: 300, easing: 'cubic-bezier(.22,1,.36,1)' });
+  } else v.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
   let closed = false;
   const id = `viewer-${Date.now()}`;
   const close = async (fromBack = false) => {
     if (closed) return; closed = true;
     if (!fromBack) overlay.closed(id);
-    await v.animate([{ opacity: 1 }, { opacity: 0, transform: 'scale(.97)' }], { duration: 180, fill: 'forwards' }).finished;
+    await v.animate([{ opacity: 1 }, { opacity: 0, transform: r ? `scale(${Math.max(.15, r.width / innerWidth)})` : 'scale(.97)' }], { duration: 220, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' }).finished;
     v.remove();
   };
   overlay.open(id, () => close(true));
@@ -55,10 +60,10 @@ export function openViewer(urls, index = 0, pid = '') {
 }
 const cheering = new Set();   // 글마다 한 번에 하나씩만 보낸다(빠른 연타로 순서가 꼬이지 않게)
 function bindPostList(root, getPosts, refresh) {
-  on(root, '[data-cheer]', 'click', async (e, b) => {
-    const art = b.closest('[data-post]');
+  const cheer = async (art, onlyOn = false) => {
+    const b = art.querySelector('[data-cheer]');
     const p = getPosts().find(x => x.id === art.dataset.post);
-    if (!p || cheering.has(p.id)) return;
+    if (!p || cheering.has(p.id) || (onlyOn && p.cheered)) return;
     cheering.add(p.id);
     const paintCheer = () => { b.classList.toggle('on', p.cheered); b.querySelector('.cnt').textContent = p.cheers || ''; };
     p.cheered = !p.cheered;
@@ -69,12 +74,25 @@ function bindPostList(root, getPosts, refresh) {
       p.cheered = !p.cheered; p.cheers += p.cheered ? 1 : -1; paintCheer();   // 실패하면 되돌림
       toast(er.message);
     } finally { cheering.delete(p.id); }
-  });
+  };
+  on(root, '[data-cheer]', 'click', (e, b) => cheer(b.closest('[data-post]')));
   on(root, '[data-comments]', 'click', (e, b) => router.go('post', { id: b.closest('[data-post]').dataset.post, focus: true }));
   on(root, '.post-text', 'click', (e, b) => router.go('post', { id: b.closest('[data-post]').dataset.post }));
+  // 한 번 탭 = 크게 보기(누른 자리에서 펼쳐짐) · 두 번 탭 = 사진 위에서 👊 응원
+  let tapTimer = 0, tapEl = null;
   on(root, '[data-photo]', 'click', (e, b) => {
-    const p = getPosts().find(x => x.id === b.closest('[data-post]').dataset.post);
-    openViewer(p.photos, Number(b.dataset.photo), p.id);
+    const art = b.closest('[data-post]');
+    if (tapEl === b && tapTimer) {
+      clearTimeout(tapTimer); tapTimer = 0; tapEl = null;
+      burst(b); cheer(art, true);
+      return;
+    }
+    tapEl = b;
+    tapTimer = setTimeout(() => {
+      tapTimer = 0; tapEl = null;
+      const p = getPosts().find(x => x.id === art.dataset.post);
+      if (p) openViewer(p.photos, Number(b.dataset.photo), p.id, b);
+    }, 260);
   });
   on(root, '[data-menu]', 'click', (e, b) => {
     const p = getPosts().find(x => x.id === b.closest('[data-post]').dataset.post);
@@ -115,7 +133,7 @@ function fixExpiredPhotos() {
       if (u && u !== img.src) img.src = u;
     } catch { /* 지워진 글 */ }
   }, true);
-  document.addEventListener('load', e => { if (e.target instanceof HTMLImageElement) delete e.target.dataset.retried; }, true);
+  document.addEventListener('load', e => { if (e.target instanceof HTMLImageElement) { delete e.target.dataset.retried; e.target.classList.add('loaded'); } }, true);
 }
 
 export function registerCommunity() {
@@ -133,7 +151,7 @@ export function registerCommunity() {
         <div class="section-title"><h2>운동 기록</h2><span class="small muted">기록하면 저절로 올라와요</span></div>
         <div class="chips scroll">${['all', ...DIVISIONS, 'coach'].map(f => `<button class="chip ${f === 'all' ? 'on' : ''}" data-f="${f}">${f === 'all' ? '전체' : f === 'coach' ? '지도진' : f}</button>`).join('')}</div>
         <button class="new-pill hidden" data-act="fresh">새 소식이 있어요 ↑</button>
-        <div class="feed"></div><div class="feed-more small muted" style="text-align:center;padding:16px"></div>
+        <div class="feed">${'<div class="post"><div class="row" style="gap:10px"><i class="skeleton" style="width:38px;height:38px;border-radius:50%"></i><div class="grow"><i class="skeleton" style="display:block;width:40%;height:12px"></i><i class="skeleton" style="display:block;width:24%;height:10px;margin-top:6px"></i></div></div><i class="skeleton" style="display:block;width:55%;height:22px;margin-top:12px"></i></div>'.repeat(3)}</div><div class="feed-more small muted" style="text-align:center;padding:16px"></div>
         <button class="fab fab-wide" data-act="write" aria-label="기록하기">＋ 기록</button>`;
       const $ = s => el.querySelector(s);
       const paintProofs = () => {
@@ -339,7 +357,7 @@ export function registerCommunity() {
       el.querySelector('[data-act=back]').onclick = () => router.back();
       api.posts.photoFeed({ limit: 120 }).then(ps => {
         const g = el.querySelector('.photo-grid');
-        g.innerHTML = ps.length ? ps.map(p => `<button data-id="${p.id}"><img src="${p.photos[0]}" data-pid="${p.id}" data-i="0" alt=""${esc(p.author.nickname)}의 인증" loading="lazy"></button>`).join('') : emptyState('아직 사진 인증이 없어요');
+        g.innerHTML = ps.length ? ps.map(p => `<button data-id="${p.id}"><img src="${p.photos[0]}" data-pid="${p.id}" data-i="0" alt="${esc(p.author.nickname)}의 인증" loading="lazy"></button>`).join('') : emptyState('아직 사진 인증이 없어요');
         stagger(g.children, { step: 15, max: 30 });
       });
       on(el, '[data-id]', 'click', (e, b) => router.go('post', { id: b.dataset.id }));

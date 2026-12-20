@@ -372,14 +372,10 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 .rec-kind .em { font-size: 24px; line-height: 1; }
 .rec-kind.on { background: color-mix(in srgb, var(--crimson) 10%, var(--surface)); border-color: var(--crimson); color: var(--text); }
 .rec-amount { display: flex; align-items: baseline; justify-content: center; gap: 6px; padding: 10px 0 6px; }
-.rec-amount input { width: 150px; border: 0; background: transparent; font-size: 44px; font-weight: 900; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+.rec-amount input { width: 120px; border: 0; background: transparent; font-size: 44px; font-weight: 900; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
 .rec-amount input:focus { outline: none; }
 .rec-amount span { font-size: 20px; font-weight: 800; color: var(--text-2); }
 .rec .quick { justify-content: center; }
-.rec-level { display: grid; grid-template-columns: auto repeat(4, 1fr); align-items: center; gap: 6px; margin-top: 14px; padding: 4px; border-radius: 14px; background: var(--surface-2); }
-.rec-level span { padding: 0 8px 0 6px; font-weight: 800; font-size: 13px; }
-.rec-level button { height: 38px; border-radius: 10px; font-weight: 800; font-size: 13px; color: var(--text-2); }
-.rec-level button.on { background: var(--crimson); color: #fff; }
 .rec-photos { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
 .rec-photos .thumb i { position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; border-radius: 50%; background: rgba(0,0,0,.6); color: #fff; font-size: 11px; font-style: normal; display: grid; place-items: center; }
 .rec-photos .add-photo, .rec-photos .thumb { width: 64px; height: 64px; }
@@ -395,3 +391,30 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 /* 홈: 오늘 훈련한 수련생 */
 .trained-card { display: block; width: 100%; text-align: left; margin-top: 12px; }
 .trained-num { font-size: 30px; font-weight: 900; font-variant-numeric: tabular-nums; }
+
+/* ── 디테일: 버튼 안 스피너 · 그려지는 체크 · 사진 응원 · 흐림→선명 */
+.busy { pointer-events: none; }
+.spin { width: 20px; height: 20px; border-radius: 50%; border: 2.5px solid currentColor; border-right-color: transparent; display: inline-block; animation: spin .7s linear infinite; vertical-align: middle; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.draw-check { width: 22px; height: 22px; margin-right: 6px; vertical-align: -5px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.draw-check path { stroke-dasharray: 24; stroke-dashoffset: 24; animation: draw .42s .05s cubic-bezier(.65,0,.35,1) forwards; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+.post-photos, .post-photos button { position: relative; }
+.burst { position: absolute; left: 50%; top: 50%; font-size: 88px; line-height: 1; pointer-events: none; z-index: 3; filter: drop-shadow(0 6px 16px rgba(0,0,0,.35)); }
+.post-photos img, .proof img, .photo-grid img { filter: blur(14px); transform: scale(1.04); opacity: .7; transition: filter .45s ease, transform .45s ease, opacity .45s ease; }
+.post-photos img.loaded, .proof img.loaded, .photo-grid img.loaded { filter: none; transform: none; opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .post-photos img, .proof img, .photo-grid img { filter: none; transform: none; opacity: 1; transition: none; } }
+
+/* 강도 1~10: 쉬울수록 옅고 힘들수록 진하게 */
+.rec-level { display: block; margin-top: 16px; padding: 12px; border-radius: 16px; background: var(--surface-2); }
+.rec-level-head { display: flex; align-items: baseline; gap: 6px; margin-bottom: 10px; font-weight: 800; font-size: 13px; }
+.rec-level-head b { font-size: 24px; font-weight: 900; font-variant-numeric: tabular-nums; }
+.rec-level-bar { display: grid; grid-template-columns: repeat(10, 1fr); gap: 4px; }
+.rec-level-bar button { height: 40px; border-radius: 8px; background: color-mix(in srgb, var(--text-3) 18%, transparent); color: var(--text-3); font-weight: 800; font-size: 12px; transition: background .2s, transform .2s, color .2s; }
+.rec-level-bar button.fill { background: var(--lv); color: #fff; }
+.rec-level-bar button.fill:nth-child(-n+3) { color: var(--text); }
+.rec-level-bar button.on { transform: scale(1.12); box-shadow: 0 4px 12px rgba(179,32,42,.35); }
+.rec-level-ends { display: flex; justify-content: space-between; margin-top: 6px; font-size: 11px; color: var(--text-3); font-weight: 700; }
+.rec-amount input.sec { width: 76px; }
+.rec-amount { gap: 4px; }

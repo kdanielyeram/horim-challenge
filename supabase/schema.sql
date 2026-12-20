@@ -469,15 +469,17 @@ begin
 end $$;
 
 -- ───────────────────────── 커뮤니티
-create or replace function log_workout(p_kind text, p_amount numeric, p_intensity int default 2, p_memo text default '',
+create or replace function log_workout(p_kind text, p_amount numeric, p_intensity int default 5, p_memo text default '',
   p_photos text[] default '{}', p_date date default null) returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
-declare m members := _approved(); p posts; ph text; u text; cap numeric; amt numeric := round(p_amount, 1); d date := coalesce(p_date, kst_today());
+declare m members := _approved(); p posts; ph text; u text; cap numeric; amt numeric; d date := coalesce(p_date, kst_today());
 begin
-  u := case when p_kind in ('poomsae', 'kyorugi', 'kick', 'fitness', 'etc') then 'min' when p_kind = 'run' then 'km' end;
+  -- 시간은 초(분·초로 입력), 러닝은 km(소수 한 자리)
+  u := case when p_kind in ('poomsae', 'kyorugi', 'kick', 'fitness', 'etc') then 'sec' when p_kind = 'run' then 'km' end;
   if u is null then raise exception '운동 종류를 골라 주세요'; end if;
+  amt := case u when 'sec' then round(p_amount) else round(p_amount, 1) end;
   if amt is null or amt <= 0 then raise exception '숫자를 적어 주세요'; end if;
-  cap := case u when 'min' then 600 else 300 end;
+  cap := case u when 'sec' then 36000 else 300 end;
   if amt > cap then raise exception '한 번에 기록할 수 있는 숫자를 넘었어요 (최대 %)', cap; end if;
   if d > kst_today() or d < kst_today() - 6 then raise exception '최근 7일까지만 기록할 수 있어요'; end if;
   if cardinality(coalesce(p_photos, '{}')) > 4 then raise exception '사진은 4장까지 올릴 수 있어요'; end if;
@@ -486,7 +488,7 @@ begin
   end loop;
   insert into posts (member_id, text, photos, workout, work_date)
   values (m.id, left(trim(coalesce(p_memo, '')), 200), coalesce(p_photos, '{}'),
-    jsonb_build_object('kind', p_kind, 'amount', amt, 'unit', u, 'intensity', case when p_intensity between 1 and 4 then p_intensity else 2 end), d)
+    jsonb_build_object('kind', p_kind, 'amount', amt, 'unit', u, 'intensity', case when p_intensity between 1 and 10 then p_intensity else 5 end), d)
   returning * into p;
   return to_jsonb(p);
 end $$;

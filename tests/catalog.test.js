@@ -88,3 +88,14 @@ test('belt lists: students get 높은 steps then 품·단, adults plain colors t
   assert.equal(beltsFor('성인'), ADULT_BELTS);
   assert.ok(ADULT_BELTS.includes('9단'));
 });
+
+test('record summary reads minutes and seconds, intensity out of 10', async () => {
+  const { workoutSummary, intensityColor } = await import('../js/core/catalog.js');
+  assert.equal(workoutSummary({ kind: 'kick', amount: 2430, unit: 'sec', intensity: 7 }), '40분 30초 · 강도 7');
+  assert.equal(workoutSummary({ kind: 'kick', amount: 2400, unit: 'sec', intensity: 1 }), '40분 · 강도 1');
+  assert.equal(workoutSummary({ kind: 'kick', amount: 45, unit: 'sec', intensity: 3 }), '45초 · 강도 3');
+  assert.equal(workoutSummary({ kind: 'run', amount: 5.5, unit: 'km', intensity: 10 }), '5.5km · 강도 10');
+  // 쉬울수록 옅고, 힘들수록 진하다
+  const alpha = n => Number(intensityColor(n).match(/([\d.]+)\)$/)[1]);
+  assert.ok(alpha(1) < alpha(5) && alpha(5) < alpha(10));
+});

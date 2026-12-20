@@ -229,3 +229,53 @@ export function stagger(els, { y = 10, step = 28, max = 12 } = {}) {
       { duration: 360, delay: i * step, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'backwards' });
   });
 }
+
+// 틀렸을 때 살짝 흔들어 알려 주기
+export function shake(el) {
+  if (!el) return;
+  haptic(20);
+  if (reduced()) return;
+  el.animate([{ transform: 'translateX(0)' }, { transform: 'translateX(-7px)' }, { transform: 'translateX(6px)' }, { transform: 'translateX(-4px)' }, { transform: 'translateX(2px)' }, { transform: 'translateX(0)' }], { duration: 360, easing: 'ease-out' });
+}
+
+// 기다리는 동안은 버튼 안에서만 돈다(버튼 크기 그대로, 화면은 안 막는다)
+export function busy(btn, on = true) {
+  if (on) {
+    if (btn.dataset.label == null) btn.dataset.label = btn.innerHTML;
+    btn.style.minWidth = `${btn.offsetWidth}px`;
+    btn.classList.add('busy');
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spin" aria-hidden="true"></span><span class="sr">저장하는 중</span>';
+  } else {
+    btn.classList.remove('busy');
+    btn.disabled = false;
+    if (btn.dataset.label != null) btn.innerHTML = btn.dataset.label;
+    delete btn.dataset.label;
+  }
+}
+
+// 끝나면 체크가 그려진다
+export function drawCheck(btn, text = '') {
+  btn.classList.remove('busy');
+  btn.classList.add('done');
+  btn.innerHTML = `<svg class="draw-check" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.2 4.2L19 7"/></svg>${text}`;
+  haptic(12);
+}
+
+// 사진 위에서 크게 터지는 응원
+export function burst(host, emoji = '👊') {
+  if (!host) return;
+  haptic(15);
+  const b = document.createElement('span');
+  b.className = 'burst';
+  b.textContent = emoji;
+  host.append(b);
+  const done = () => b.remove();
+  if (reduced()) { setTimeout(done, 400); return; }
+  b.animate([
+    { transform: 'translate(-50%,-50%) scale(.2)', opacity: 0 },
+    { transform: 'translate(-50%,-50%) scale(1.25)', opacity: 1, offset: .35 },
+    { transform: 'translate(-50%,-50%) scale(.95)', opacity: 1, offset: .6 },
+    { transform: 'translate(-50%,-62%) scale(1.05)', opacity: 0 },
+  ], { duration: 820, easing: 'cubic-bezier(.22,1,.36,1)' }).finished.then(done, done);
+}

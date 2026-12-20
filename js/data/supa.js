@@ -114,7 +114,7 @@ export async function createSupa({ url, key, client } = {}) {
   const api = {
     mode: 'server',
     workouts: {
-      async log({ kind, amount, intensity = 2, memo = '', photos = [], date = null }) {
+      async log({ kind, amount, intensity = 5, memo = '', photos = [], date = null }) {
         const paths = await upload(photos);
         try {
           const p = await call('log_workout', { p_kind: kind, p_amount: Number(amount), p_intensity: Number(intensity), p_memo: memo, p_photos: paths, p_date: date });

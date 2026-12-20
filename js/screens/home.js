@@ -89,15 +89,18 @@ export function registerHome() {
       };
 
       // 오늘 훈련한 수련생 수(운동 기록·챌린지 완료를 남긴 사람)
+      let lastTrained = 0;
       const paintTrained = async () => {
         let t;
         try { t = await api.workouts.today(); } catch { return; }
         const pct = t.total ? Math.round((t.count / t.total) * 100) : 0;
         const shown = t.names.slice(0, 5);
         $('.trained-card').innerHTML = `<div class="row between"><p class="small muted">오늘 훈련한 수련생</p><span class="faint small">커뮤니티 ›</span></div>
-          <div class="row" style="align-items:baseline;gap:4px;margin-top:2px"><span class="trained-num">${t.count}</span><b>명</b><span class="small muted">&nbsp;/ 전체 ${t.total}명</span></div>
+          <div class="row" style="align-items:baseline;gap:4px;margin-top:2px"><span class="trained-num">${lastTrained}</span><b>명</b><span class="small muted">&nbsp;/ 전체 ${t.total}명</span></div>
           <div class="progress" style="margin-top:8px"><i style="width:${pct}%"></i></div>
           <p class="tiny muted" style="margin-top:8px">${t.count ? `${shown.map(esc).join(' · ')}${t.names.length > shown.length ? ` 외 ${t.names.length - shown.length}명` : ''}` : '아직 아무도 기록하지 않았어요. 첫 기록을 남겨 보세요!'}</p>`;
+        countUp($('.trained-num'), lastTrained, t.count, 700);   // 숫자는 툭 바꾸지 않고 굴린다
+        lastTrained = t.count;
       };
 
       const paintToday = () => {

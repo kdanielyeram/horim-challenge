@@ -414,11 +414,14 @@ test('log_workout: checked kind, amount, date and photo folder; posts a record',
   const d = (await as(U.coach, 'select (kst_today() - 2)::text as d'))[0].d;
   await rejects(rpc(U.coach, 'log_workout', { p_kind: 'nap', p_amount: 10 }), /운동 종류/);
   await rejects(rpc(U.coach, 'log_workout', { p_kind: 'run', p_amount: 0 }), /숫자/);
-  await rejects(rpc(U.coach, 'log_workout', { p_kind: 'kick', p_amount: 601 }), /최대 600/);
+  await rejects(rpc(U.coach, 'log_workout', { p_kind: 'kick', p_amount: 36001 }), /최대 36000/);
   await rejects(rpc(U.coach, 'log_workout', { p_kind: 'run', p_amount: 3, p_date: (await as(U.coach, 'select kst_today() - 7 as d'))[0].d }), /7일/);
   await rejects(rpc(U.coach, 'log_workout', { p_kind: 'run', p_amount: 3, p_photos: `{${U.kid}/x.jpg}` }), /사진 경로/);
-  const p = await rpc(U.coach, 'log_workout', { p_kind: 'run', p_amount: 5.55, p_intensity: 7, p_memo: ' 한강 ', p_photos: `{${cid}/r.jpg}`, p_date: d });
-  assert.deepEqual(p.workout, { kind: 'run', amount: 5.6, unit: 'km', intensity: 2 });
+  const k = await rpc(U.coach, 'log_workout', { p_kind: 'kick', p_amount: 1830.4, p_intensity: 10 });
+  assert.deepEqual(k.workout, { kind: 'kick', amount: 1830, unit: 'sec', intensity: 10 });   // 30분 30초
+  await rpc(U.coach, 'remove_post', { post_id: k.id });
+  const p = await rpc(U.coach, 'log_workout', { p_kind: 'run', p_amount: 5.55, p_intensity: 11, p_memo: ' 한강 ', p_photos: `{${cid}/r.jpg}`, p_date: d });
+  assert.deepEqual(p.workout, { kind: 'run', amount: 5.6, unit: 'km', intensity: 5 });
   assert.equal(p.text, '한강');
   assert.equal(p.work_date, d);
   assert.deepEqual(await rpc(U.coach, 'remove_post', { post_id: p.id }), [`${cid}/r.jpg`]);

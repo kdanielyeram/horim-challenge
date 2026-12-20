@@ -1,10 +1,10 @@
 // 여러 화면이 함께 쓰는 데이터 가공 · 시트(기록하기, 초대 수락).
 import { api } from '../data/api.js';
 import { router } from '../ui/router.js';
-import { sheet, stamp, toast, spring } from '../ui/motion.js';
+import { sheet, stamp, toast, spring, shake, busy, drawCheck } from '../ui/motion.js';
 import { esc, on, avatar } from '../ui/dom.js';
 import { todayKST, addDays, backfillChoices, canRecordOn, labelOf, recordDate } from '../core/dates.js';
-import { describe, goalText, dailyAmount, fmtAmount, categoryOf, WORKOUT_KINDS, INTENSITY, workoutKind } from '../core/catalog.js';
+import { describe, goalText, dailyAmount, fmtAmount, categoryOf, WORKOUT_KINDS, workoutKind, intensityColor, INTENSITY_MAX, INTENSITY_MID } from '../core/catalog.js';
 import { prepare, MAX_PHOTOS } from '../ui/image.js';
 import { completedDates, progressOf, isDayComplete } from '../core/scoring.js';
 import { state } from '../state.js';
@@ -53,6 +53,7 @@ export function progressHTML(x) {
 
 // ── 기록하기 팝업: 운동 기록(종류·시간/거리·강도·사진·메모) 또는 챌린지 완료. 저장하면 커뮤니티에 저절로 올라간다.
 const LAST_KIND = 'horim:last-kind';
+const levelWord = n => (n <= 2 ? '가볍게' : n <= 4 ? '적당히' : n <= 6 ? '조금 힘들게' : n <= 8 ? '힘들게' : '한계까지');
 export async function openRecord({ partId = null, date = null } = {}) {
   const all = await api.challenges.myParticipations();
   const choices = backfillChoices();
@@ -60,8 +61,10 @@ export async function openRecord({ partId = null, date = null } = {}) {
   let curPart = partId;
   let kind = partId ? 'challenge' : (localStorage.getItem(LAST_KIND) || 'poomsae');
   if (kind !== 'challenge' && !workoutKind(kind)) kind = 'poomsae';
-  let amount = '';
-  let level = 2;
+  let amount = '';   // 러닝 km · 챌린지 숫자
+  let mins = '';
+  let secs = '';
+  let level = INTENSITY_MID;
   let memo = '';
   const photos = [];   // { blob, url }
 
@@ -88,9 +91,16 @@ export async function openRecord({ partId = null, date = null } = {}) {
                <div class="quick">${(x.ch.unit === 'km' ? [1, 3, 5] : x.ch.unit === 'sec' ? [30, 60, 120] : [10, 30, 50, 100]).map(n => `<button data-add="${n}">+${n}</button>`).join('')}</div>`}
           </div>` : ''}`
       : `
-        <div class="rec-amount"><input name="amount" type="number" inputmode="decimal" min="0" step="${k.unit === 'km' ? '0.1' : '1'}" placeholder="0" value="${esc(amount)}" aria-label="${k.unit === 'km' ? '거리' : '운동 시간'}"><span>${k.unit === 'km' ? 'km' : '분'}</span></div>
-        <div class="quick">${(k.unit === 'km' ? [1, 3, 5, 10] : [10, 30, 60, 90]).map(n => `<button data-add="${n}">+${n}</button>`).join('')}</div>
-        <div class="rec-level"><span>강도</span>${INTENSITY.map((t, i) => `<button class="${level === i + 1 ? 'on' : ''}" data-level="${i + 1}">${t}</button>`).join('')}</div>
+        ${k.unit === 'km'
+          ? `<div class="rec-amount"><input name="amount" type="number" inputmode="decimal" min="0" step="0.1" placeholder="0" value="${esc(amount)}" aria-label="거리"><span>km</span></div>
+             <div class="quick">${[1, 3, 5, 10].map(n => `<button data-add="${n}">+${n}km</button>`).join('')}</div>`
+          : `<div class="rec-amount"><input name="mins" type="number" inputmode="numeric" min="0" max="600" placeholder="0" value="${esc(mins)}" aria-label="분"><span>분</span>
+               <input name="secs" type="number" inputmode="numeric" min="0" max="59" placeholder="00" value="${esc(secs)}" aria-label="초" class="sec"><span>초</span></div>
+             <div class="quick">${[1, 5, 10, 30].map(n => `<button data-addmin="${n}">+${n}분</button>`).join('')}<button data-addsec="30">+30초</button></div>`}
+        <div class="rec-level" role="radiogroup" aria-label="강도">
+          <div class="rec-level-head"><span>강도</span><b style="color:${intensityColor(level).replace(/[\d.]+\)$/, '1)')}">${level}</b><span class="faint">/ ${INTENSITY_MAX} · ${levelWord(level)}</span></div>
+          <div class="rec-level-bar">${Array.from({ length: INTENSITY_MAX }, (_, i) => i + 1).map(n => `<button role="radio" aria-checked="${n === level}" aria-label="강도 ${n}" data-level="${n}" class="${n <= level ? 'fill' : ''} ${n === level ? 'on' : ''}" style="--lv:${intensityColor(n)}">${n}</button>`).join('')}</div>
+          <div class="rec-level-ends"><span>쉬움</span><span>한계</span></div></div>
         <div class="rec-photos">${photos.map((p, i) => `<button class="thumb" data-rm="${i}" aria-label="사진 빼기"><img src="${p.url}" alt=""><i>✕</i></button>`).join('')}
           ${photos.length < MAX_PHOTOS ? '<label class="add-photo press" aria-label="사진 추가">📷<input type="file" accept="image/*" multiple hidden></label>' : ''}</div>`}
       <input class="input" name="memo" maxlength="${kind === 'challenge' ? 80 : 200}" placeholder="한 줄 메모 (선택) · 예: 고려 5번, 발목 조심" value="${esc(memo)}" style="margin:12px 0">
@@ -99,12 +109,25 @@ export async function openRecord({ partId = null, date = null } = {}) {
   };
   const keep = () => {   // 다시 그리기 전에 적던 값 보관
     const a = body.querySelector('[name=amount]'); if (a) amount = a.value;
+    const mi = body.querySelector('[name=mins]'); if (mi) mins = mi.value;
+    const se = body.querySelector('[name=secs]'); if (se) secs = se.value;
     const m = body.querySelector('[name=memo]'); if (m) memo = m.value;
   };
   paint();
   const s = sheet({ title: '기록하기', content: body, tall: false });
   on(body, '[data-date]', 'click', (e, b) => { keep(); curDate = b.dataset.date; paint(); });
   on(body, '[data-kind]', 'click', (e, b) => { keep(); if (b.dataset.kind !== kind) amount = ''; kind = b.dataset.kind; paint(); });
+  // 분·초: +버튼은 더하고, 60초를 넘으면 분으로 올린다
+  const setClock = total => {
+    total = Math.max(0, Math.min(36000, Math.round(total)));
+    const mi = body.querySelector('[name=mins]'), se = body.querySelector('[name=secs]');
+    mi.value = Math.floor(total / 60) || ''; se.value = total % 60 ? String(total % 60).padStart(2, '0') : '';
+    spring(mi.parentElement, {}, { transform: t => `scale(${1.04 - 0.04 * t})` });
+  };
+  const clockNow = () => (Number(body.querySelector('[name=mins]')?.value) || 0) * 60 + (Number(body.querySelector('[name=secs]')?.value) || 0);
+  on(body, '[data-addmin]', 'click', (e, b) => setClock(clockNow() + Number(b.dataset.addmin) * 60));
+  on(body, '[data-addsec]', 'click', (e, b) => setClock(clockNow() + Number(b.dataset.addsec)));
+  body.addEventListener('change', e => { if (e.target.name === 'secs' && Number(e.target.value) > 59) setClock(clockNow()); });
   on(body, '[data-part]', 'click', (e, b) => { keep(); curPart = b.dataset.part; amount = ''; paint(); });
   on(body, '[data-level]', 'click', (e, b) => { keep(); level = Number(b.dataset.level); paint(); });
   on(body, '[data-add]', 'click', (e, b) => { const i = body.querySelector('[name=amount]'); i.value = Math.round(((Number(i.value) || 0) + Number(b.dataset.add)) * 10) / 10; spring(i, {}, { transform: t => `scale(${1.04 - 0.04 * t})` }); });
@@ -120,23 +143,24 @@ export async function openRecord({ partId = null, date = null } = {}) {
   on(body, '[data-act=save]', 'click', async (e, btn) => {
     keep();
     try {
-      btn.disabled = true;
+      busy(btn);
       const day = recordDate({ picked: curDate, openedOn: choices[0].key });
       if (kind === 'challenge') {
         const x = all.find(a => a.part.id === curPart);
         await api.entries.add({ partId: curPart, date: day, amount: x.ch.mode === 'daily' ? dailyAmount(x.ch) : Number(amount), memo });
       } else {
-        if (!(Number(amount) > 0)) { btn.disabled = false; toast(workoutKind(kind).unit === 'km' ? '몇 km 했는지 적어 주세요' : '몇 분 했는지 적어 주세요'); return; }
-        await api.workouts.log({ kind, amount: Number(amount), intensity: level, memo, photos: photos.map(p => p.blob), date: day });
+        const km = workoutKind(kind).unit === 'km';
+        const value = km ? Number(amount) : clockNow();
+        if (!(value > 0)) { busy(btn, false); shake(body.querySelector('.rec-amount')); toast(km ? '몇 km 했는지 적어 주세요' : '몇 분 몇 초 했는지 적어 주세요'); return; }
+        await api.workouts.log({ kind, amount: value, intensity: level, memo, photos: photos.map(p => p.blob), date: day });
         localStorage.setItem(LAST_KIND, kind);
       }
-      btn.classList.add('done');
-      btn.textContent = '✓ 기록했어요';
-      stamp(btn);
+      drawCheck(btn, '기록했어요');
       changed();
-      setTimeout(() => { s.close(); toast('커뮤니티에 올라갔어요'); }, 650);
+      setTimeout(() => { s.close(); toast('커뮤니티에 올라갔어요'); }, 750);
     } catch (err) {
-      btn.disabled = false;
+      busy(btn, false);
+      shake(btn);
       toast(err.message);
     }
   });

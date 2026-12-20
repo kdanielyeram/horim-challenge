@@ -382,9 +382,9 @@ const today = '2026-12-20';
 test('a workout record appears in the community feed by itself', async () => {
   const { api } = await setup();
   await api.auth.login({ nickname: '민준', pin: '2222' });
-  await api.workouts.log({ kind: 'poomsae', amount: 40, intensity: 3, memo: '고려 5번', date: today });
+  await api.workouts.log({ kind: 'poomsae', amount: 40 * 60 + 30, intensity: 7, memo: '고려 5번', date: today });   // 40분 30초
   const [p] = await api.posts.feed({ filter: 'all' });
-  assert.deepEqual(p.workout, { kind: 'poomsae', amount: 40, unit: 'min', intensity: 3 });
+  assert.deepEqual(p.workout, { kind: 'poomsae', amount: 2430, unit: 'sec', intensity: 7 });
   assert.equal(p.text, '고려 5번');
   assert.equal(p.workDate, today);
   assert.equal(p.late, false);
@@ -397,10 +397,12 @@ test('workout records are checked: kind, amount, recent 7 days', async () => {
   await assert.rejects(api.workouts.log({ kind: 'run', amount: 0, intensity: 2 }), /숫자/);
   await assert.rejects(api.workouts.log({ kind: 'run', amount: 301, intensity: 2 }), /최대 300/);
   await assert.rejects(api.workouts.log({ kind: 'run', amount: 5, intensity: 2, date: '2026-12-13' }), /최근 7일/);
-  const late = await api.workouts.log({ kind: 'run', amount: 5.5, intensity: 9, date: '2026-12-18' });
+  await assert.rejects(api.workouts.log({ kind: 'kick', amount: 36001, intensity: 2 }), /최대 36000/);
+  const late = await api.workouts.log({ kind: 'run', amount: 5.5, intensity: 11, date: '2026-12-18' });
   assert.equal(late.late, true);
   assert.equal(late.workout.unit, 'km');
-  assert.equal(late.workout.intensity, 2);   // 이상한 강도는 '적당'으로
+  assert.equal(late.workout.intensity, 5);   // 1~10 밖의 강도는 가운데(5)로
+  assert.equal((await api.workouts.log({ kind: 'kick', amount: 59.6, intensity: 10 })).workout.amount, 60);   // 초는 정수
 });
 
 test('checking off a challenge posts it to the feed, cancelling it takes the post away', async () => {

@@ -288,12 +288,12 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
     },
 
     workouts: {
-      async log({ kind, amount, intensity = 2, memo = '', photos = [], date = null }) {
+      async log({ kind, amount, intensity = 5, memo = '', photos = [], date = null }) {
         const db = load();
         const me = needApproved(db);
         const k = workoutKind(kind);
         if (!k) fail('운동 종류를 골라 주세요');
-        const n = Math.round(Number(amount) * 10) / 10;
+        const n = k.unit === 'sec' ? Math.round(Number(amount)) : Math.round(Number(amount) * 10) / 10;
         if (!(n > 0)) fail('숫자를 적어 주세요');
         if (n > WORKOUT_MAX[k.unit]) fail(`한 번에 기록할 수 있는 숫자를 넘었어요 (최대 ${WORKOUT_MAX[k.unit]})`);
         const d = date || todayKST(now());
@@ -305,7 +305,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
           db.photos[path] = await blobToDataUrl(b);
           paths.push(path);
         }
-        const lv = [1, 2, 3, 4].includes(Number(intensity)) ? Number(intensity) : 2;
+        const lv = Number.isInteger(Number(intensity)) && intensity >= 1 && intensity <= 10 ? Number(intensity) : 5;
         const p = { id: uid(), memberId: me.id, text: String(memo).trim().slice(0, 200), photos: paths, challengeTag: null, hidden: false, createdAt: iso(), workDate: d,
           workout: { kind: k.key, amount: n, unit: k.unit, intensity: lv } };
         db.posts.push(p);
