@@ -3,6 +3,9 @@ export const GRADES = ['중3', '고1', '고2', '고3', '성인', '사범'];
 // 반은 없다. 순위는 학년에서 정해지는 '부'로 나눈다 (데이터 이름은 예전처럼 cls).
 export const DIVISIONS = ['중등부', '고등부', '성인부'];
 export const CLASSES = DIVISIONS;
+// 커뮤니티 글 고르기: 'all' · 부 이름(중등부/고등부/성인부, 사범님 제외) · 'coach'(지도진)
+export const feedMatch = (filter, author) => filter === 'all'
+  || (filter === 'coach' ? author.role === 'coach' : author.role !== 'coach' && author.cls === filter);
 export const divisionOf = grade => (grade === '중3' ? '중등부' : ['고1', '고2', '고3'].includes(grade) ? '고등부' : '성인부');
 
 // 띠: 유급자는 색마다 '높은' 단계가 있고(약 1년 6개월 뒤 1품), 성인부는 색 띠만 거쳐 단으로 간다.

@@ -1,5 +1,7 @@
 // Supabase 백엔드. local.js 와 같은 인터페이스.
 // 쓰기는 전부 supabase/schema.sql 의 RPC 함수로, 읽기는 RLS 로 보호된 테이블에서.
+import { feedMatch } from '../core/catalog.js';
+
 const BUCKET = 'photos';
 const SIGN_SECONDS = 3600;
 const PAGE = 1000;
@@ -213,8 +215,8 @@ export async function createSupa({ url, key, client } = {}) {
         let q = sb.from('posts').select(POST_COLS).order('created_at', { ascending: false }).limit(limit);
         if (before) q = q.lt('created_at', before);
         if (filter !== 'all') {
-          const [members, m] = await Promise.all([memberMap(), me()]);
-          const ids = [...members.values()].filter(x => (filter === 'cls' ? x.cls === m.cls : x.role === 'coach')).map(x => x.id);
+          const members = await memberMap();
+          const ids = [...members.values()].filter(x => feedMatch(filter, x)).map(x => x.id);
           q = q.in('member_id', ids);
         }
         return views(await rows(q));

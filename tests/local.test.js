@@ -361,3 +361,18 @@ test('notices have title, category and pin; pinned come first', async () => {
   await api.notices.pin(a.id, true);
   assert.ok((await api.notices.list()).every(n => n.pinned));
 });
+
+test('community feed filters by division and by 지도진 (coaches are not in a division)', async () => {
+  const { api } = await setup();
+  await api.auth.login({ nickname: '민준', pin: '2222' });   // 고1 → 고등부
+  await api.posts.create({ text: '고등부 글', photos: [] });
+  await api.auth.logout();
+  await api.auth.login({ nickname: '관장님', pin: '1111' }); // 사범 → 지도진
+  await api.posts.create({ text: '지도진 글', photos: [] });
+  const texts = async filter => (await api.posts.feed({ filter })).map(p => p.text);
+  assert.deepEqual(await texts('고등부'), ['고등부 글']);
+  assert.deepEqual(await texts('성인부'), []);
+  assert.deepEqual(await texts('중등부'), []);
+  assert.deepEqual(await texts('coach'), ['지도진 글']);
+  assert.deepEqual(await texts('all'), ['지도진 글', '고등부 글']);
+});

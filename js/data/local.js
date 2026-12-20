@@ -1,6 +1,6 @@
 // localStorage 데모 백엔드. Supabase 백엔드(supa.js)와 같은 인터페이스.
 import { todayKST, startDateFor, canRecordOn, isLate, addDays } from '../core/dates.js';
-import { GRADES, divisionOf, beltsFor, NOTICE_KINDS } from '../core/catalog.js';
+import { GRADES, divisionOf, beltsFor, NOTICE_KINDS, feedMatch } from '../core/catalog.js';
 import { isDayComplete, activeDatesByMember, streakOf } from '../core/scoring.js';
 import { dailyAmount, MAX_ENTRY } from '../core/catalog.js';
 
@@ -305,7 +305,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         const byId = new Map(db.members.map(m => [m.id, m]));
         return db.posts
           .filter(p => !p.hidden && byId.has(p.memberId))
-          .filter(p => filter === 'all' || (filter === 'cls' ? byId.get(p.memberId).cls === me.cls : byId.get(p.memberId).role === 'coach'))
+          .filter(p => feedMatch(filter, byId.get(p.memberId)))
           .filter(p => !before || p.createdAt < before)
           .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : db.posts.indexOf(b) - db.posts.indexOf(a)))
           .slice(0, limit)

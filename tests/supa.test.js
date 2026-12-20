@@ -125,3 +125,20 @@ test('fix: range loads entries from 100 days back and asks the server for streak
   const q = c.calls.find(x => x.table === 'entries');
   assert.deepEqual(q.filters.find(f => f[0] === 'gte'), ['gte', 'date', '2026-08-23']);
 });
+
+test('feed filter by division and 지도진 asks the server only for those authors', async () => {
+  const c = fakeClient({
+    members: [
+      { id: 'm1', nickname: '관장님', grade: '사범', cls: '성인부', rank: '', role: 'coach', status: 'approved', created_at: 't' },
+      { id: 'm2', nickname: '민준', grade: '고1', cls: '고등부', rank: '', role: 'member', status: 'approved', created_at: 't' },
+    ],
+    posts: [
+      { id: 'p1', member_id: 'm1', text: '지도진 글', photos: [], challenge_tag: null, created_at: '2', cheers: [], comments: [{ count: 0 }] },
+      { id: 'p2', member_id: 'm2', text: '고등부 글', photos: [], challenge_tag: null, created_at: '1', cheers: [], comments: [{ count: 0 }] },
+    ],
+  }, { me: () => ME });
+  const api = await createSupa({ client: c });
+  assert.deepEqual((await api.posts.feed({ filter: '고등부' })).map(p => p.text), ['고등부 글']);
+  assert.deepEqual((await api.posts.feed({ filter: 'coach' })).map(p => p.text), ['지도진 글']);
+  assert.deepEqual((await api.posts.feed({ filter: '성인부' })).map(p => p.text), []);
+});
