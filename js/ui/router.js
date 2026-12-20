@@ -1,5 +1,5 @@
 // nav 상태기계를 브라우저 history · 화면 DOM · 애니메이션에 연결.
-import { GUARD_EVENTS, needsTopUp, backMode } from '../core/guard.js';
+import { GUARD_EVENTS, needsTopUp, backMethods } from '../core/guard.js';
 import { createBackLog } from '../core/backlog.js';
 import { createNav } from '../core/nav.js';
 import { setOverlayHooks, confirm, toast, reduced } from './motion.js';
@@ -32,11 +32,11 @@ export const router = {
     addEventListener('popstate', onPop);
     backLog.add(`시작 · 방식 ${mode} · history ${history.length}`);
     addEventListener('pagehide', () => backLog.add(`앱 닫힘/숨김 · history ${history.length} · 받침 ${depth}`));
-    if (mode === 'watcher') arm();
-    // 탭할 때마다: 뒤로 가기 감시를 다시 켜거나(watcher), 받침을 한 칸 채운다(history)
+    if (methods.watcher) arm();
+    // 탭할 때마다: 받침을 한 칸 채우고(history), 뒤로 가기 감시도 다시 켠다(watcher)
     const onTap = () => {
-      if (mode === 'watcher') arm();
-      else if (needsTopUp(depth, navigator.userActivation?.isActive)) pushGuard();
+      if (needsTopUp(depth, navigator.userActivation?.isActive)) pushGuard();
+      if (methods.watcher) arm();
     };
     GUARD_EVENTS.forEach(ev => addEventListener(ev, onTap, { capture: true, passive: true }));
     setupEdgeSwipe();
@@ -77,7 +77,8 @@ function queue(fn) { busy = busy.then(fn).catch(e => console.error(e)); return b
 // 1) CloseWatcher(폰 뒤로 가기 전용 기능)가 있으면: 뒤로 가기를 직접 받는다. 한 번 받으면 다시 켠다.
 // 2) 없으면 history 받침: 크롬·삼성 인터넷은 '사용자 동작 없이' 쌓인 기록을 건너뛰고,
 //    탭 한 번에 건너뛰지 않는 기록은 한 칸뿐이라 탭할 때마다 한 칸씩만 채운다.
-const mode = backMode(window);
+const methods = backMethods(window);
+const mode = methods.watcher ? 'history+watcher' : 'history';
 export const backLog = createBackLog(localStorage);
 // 점검 화면용: 이 폰의 뒤로 가기 관련 정보
 export const backInfo = () => ({ mode, closeWatcher: typeof window.CloseWatcher, userActivation: !!navigator.userActivation, depth, historyLength: history.length, armed: !!watcher,
@@ -92,6 +93,8 @@ function arm() {
   } catch (e) { watcher = null; backLog.add(`감시 켜기 실패: ${e?.name || e}`); }
 }
 
+function disarm() { if (watcher) { const w = watcher; watcher = null; w.onclose = null; try { w.destroy(); } catch { /* 괜찮다 */ } } }
+
 function pushGuard() {
   depth += 1;
   history.pushState({ horim: 'guard', i: depth }, '');
@@ -101,7 +104,7 @@ function pushGuard() {
 function onPop(e) {
   depth = e.state?.horim ? e.state.i : 0;
   backLog.add(`뒤로 가기 받음(history) → 받침 ${depth}`);
-  if (mode === 'history') handleBack({ from: 'history' });
+  handleBack({ from: 'history' });
 }
 
 async function handleBack({ from = 'button' } = {}) {
@@ -136,7 +139,8 @@ async function handleBack({ from = 'button' } = {}) {
       queue(() => renderTab(nav.state().tab, 'fade'));   // 로그인 전엔 첫 화면이 '홈'이다
       break;
     case 'exit-hint':
-      if (from !== 'watcher') keep();   // watcher: 다시 켜지 않는다 → 다음 뒤로 가기에 폰이 앱을 닫는다
+      if (from !== 'watcher') keep();
+      disarm();   // 감시를 꺼 둔다 → 다음 뒤로 가기는 history(→ 종료) 또는 폰이 앱을 닫는다
       toast('한 번 더 누르면 앱이 종료돼요');
       break;
     case 'exit':
