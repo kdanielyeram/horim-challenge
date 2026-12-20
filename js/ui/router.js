@@ -1,5 +1,5 @@
 // nav 상태기계를 브라우저 history · 화면 DOM · 애니메이션에 연결.
-import { GUARD_EVENTS, needsTopUp, backMethods, rewindSteps } from '../core/guard.js';
+import { GUARD_EVENTS, needsTopUp, backMethods, rewindSteps, startDepth, isFreshStart } from '../core/guard.js';
 import { createBackLog } from '../core/backlog.js';
 import { createNav } from '../core/nav.js';
 import { setOverlayHooks, confirm, toast, reduced } from './motion.js';
@@ -28,9 +28,11 @@ export const router = {
       open(id, close) { overlayClosers.set(id, close); nav.openOverlay({ id }); },
       closed(id) { overlayClosers.delete(id); nav.closeOverlay(id); },
     });
-    history.replaceState({ horim: 'base', i: 0 }, '');
+    // 새로고침이면 이미 쌓인 받침을 그대로 이어 쓴다 (새로 쌓지 않음)
+    if (isFreshStart(history.state)) history.replaceState({ horim: 'base', i: 0 }, '');
+    depth = startDepth(history.state);
     addEventListener('popstate', onPop);
-    backLog.add(`시작 · 방식 ${mode} · history ${history.length}`);
+    backLog.add(`시작 · 방식 ${mode} · history ${history.length} · 받침 ${depth}${depth ? ' (새로고침, 이어 씀)' : ''}`);
     addEventListener('pagehide', () => backLog.add(`앱 닫힘/숨김 · history ${history.length} · 받침 ${depth}`));
     if (methods.watcher) arm();
     // 탭할 때마다: 받침을 한 칸 채우고(history), 뒤로 가기 감시도 다시 켠다(watcher)

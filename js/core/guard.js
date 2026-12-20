@@ -10,3 +10,7 @@ export const needsTopUp = (depth, active) => depth < GUARD_BUFFER && active !== 
 export const backMethods = win => ({ history: true, watcher: typeof win.CloseWatcher === 'function' });
 // 종료 준비: 첫 기록(base)까지만 되감는다 → 다음 뒤로 가기에 폰이 앱을 닫는다. base 너머는 없는 칸이라 아무 일도 안 일어난다.
 export const rewindSteps = depth => (depth > 0 ? -depth : 0);
+// 새로고침해도 브라우저 기록은 남는다. 그 위에 새 받침을 또 쌓으면 새로고침할 때마다 뒤로 가기가 늘어난다.
+// → 지금 칸이 우리 칸이면(새로고침) 원래 받침 위에서 이어 가고, 처음 켤 때만 첫 칸을 받침 바닥으로 삼는다.
+export const isFreshStart = state => !state?.horim;
+export const startDepth = state => (state?.horim === 'guard' && Number.isInteger(state.i) && state.i > 0 ? state.i : 0);
