@@ -116,7 +116,11 @@ test('entries: 7-day window, late flag, no double completion, others cannot use 
   await rejects(rpc(U.coach, 'add_entry', { part_id: part.id, d: today, amount: 60 }), /이미 완료/);
   await rejects(rpc(U.kid, 'add_entry', { part_id: part.id, d: today, amount: 60 }), /진행 중인/);
   await rejects(rpc(U.kid, 'remove_entry', { entry_id: e2.id }), /본인 기록/);
+  const auto = await as(U.coach, 'select workout, work_date, entry_id from posts where entry_id = $1', [e2.id]);
+  assert.equal(auto.length, 1);                       // 챌린지 완료 → 커뮤니티에 저절로
+  assert.equal(auto[0].workout.kind, 'challenge');
   await rpc(U.coach, 'remove_entry', { entry_id: e2.id });
+  assert.equal((await as(U.coach, 'select id from posts where entry_id = $1', [e2.id])).length, 0);   // 취소하면 글도 사라짐
 });
 
 test('posts: photo path must be own folder, max 4, hidden posts invisible, cheer notifies', async () => {
@@ -131,7 +135,7 @@ test('posts: photo path must be own folder, max 4, hidden posts invisible, cheer
   assert.equal((await rpc(U.coach, 'admin_reports')).length, 1);
   await rejects(rpc(U.kid, 'admin_hide_post', { post_id: post.id }), /사범님만/);
   await rpc(U.coach, 'admin_hide_post', { post_id: post.id });
-  assert.equal((await as(U.kid, 'select id from posts')).length, 0);
+  assert.equal((await as(U.kid, 'select id from posts where id = $1', [post.id])).length, 0);
   assert.deepEqual(await rpc(U.coach, 'remove_post', { post_id: post.id }), [`${kidId}/a.jpg`]);
 });
 
@@ -401,4 +405,21 @@ test('notices have title, category and pin; only coaches write', async () => {
   await rejects(rpc(U.kid, 'pin_notice', { notice_id: plain.id, p_pinned: false }), /사범님만/);
   await rpc(U.coach, 'remove_notice', { notice_id: n.id });
   await rpc(U.coach, 'remove_notice', { notice_id: plain.id });
+});
+
+
+test('log_workout: checked kind, amount, date and photo folder; posts a record', async () => {
+  await rpc(U.coach, 'admin_set_join_code', { code: '0000' });
+  const [{ id: cid }] = await as(U.coach, `select id from members where nickname = '관장님'`);
+  const d = (await as(U.coach, 'select (kst_today() - 2)::text as d'))[0].d;
+  await rejects(rpc(U.coach, 'log_workout', { p_kind: 'nap', p_amount: 10 }), /운동 종류/);
+  await rejects(rpc(U.coach, 'log_workout', { p_kind: 'run', p_amount: 0 }), /숫자/);
+  await rejects(rpc(U.coach, 'log_workout', { p_kind: 'kick', p_amount: 601 }), /최대 600/);
+  await rejects(rpc(U.coach, 'log_workout', { p_kind: 'run', p_amount: 3, p_date: (await as(U.coach, 'select kst_today() - 7 as d'))[0].d }), /7일/);
+  await rejects(rpc(U.coach, 'log_workout', { p_kind: 'run', p_amount: 3, p_photos: `{${U.kid}/x.jpg}` }), /사진 경로/);
+  const p = await rpc(U.coach, 'log_workout', { p_kind: 'run', p_amount: 5.55, p_intensity: 7, p_memo: ' 한강 ', p_photos: `{${cid}/r.jpg}`, p_date: d });
+  assert.deepEqual(p.workout, { kind: 'run', amount: 5.6, unit: 'km', intensity: 2 });
+  assert.equal(p.text, '한강');
+  assert.equal(p.work_date, d);
+  assert.deepEqual(await rpc(U.coach, 'remove_post', { post_id: p.id }), [`${cid}/r.jpg`]);
 });

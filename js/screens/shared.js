@@ -4,7 +4,8 @@ import { router } from '../ui/router.js';
 import { sheet, stamp, toast, spring } from '../ui/motion.js';
 import { esc, on, avatar } from '../ui/dom.js';
 import { todayKST, addDays, backfillChoices, canRecordOn, labelOf, recordDate } from '../core/dates.js';
-import { describe, goalText, dailyAmount, fmtAmount, categoryOf } from '../core/catalog.js';
+import { describe, goalText, dailyAmount, fmtAmount, categoryOf, WORKOUT_KINDS, INTENSITY, workoutKind } from '../core/catalog.js';
+import { prepare, MAX_PHOTOS } from '../ui/image.js';
 import { completedDates, progressOf, isDayComplete } from '../core/scoring.js';
 import { state } from '../state.js';
 
@@ -50,63 +51,90 @@ export function progressHTML(x) {
     <div class="progress ${ch.mode === 'total' ? 'red' : ''}"><i style="width:${p.ratio * 100}%"></i></div>`;
 }
 
-// ── 기록하기 시트
+// ── 기록하기 팝업: 운동 기록(종류·시간/거리·강도·사진·메모) 또는 챌린지 완료. 저장하면 커뮤니티에 저절로 올라간다.
+const LAST_KIND = 'horim:last-kind';
 export async function openRecord({ partId = null, date = null } = {}) {
   const all = await api.challenges.myParticipations();
   const choices = backfillChoices();
   let curDate = date && canRecordOn(date) ? date : choices[0].key;
   let curPart = partId;
+  let kind = partId ? 'challenge' : (localStorage.getItem(LAST_KIND) || 'poomsae');
+  if (kind !== 'challenge' && !workoutKind(kind)) kind = 'poomsae';
+  let amount = '';
+  let level = 2;
+  let memo = '';
+  const photos = [];   // { blob, url }
 
   const body = document.createElement('div');
+  body.className = 'rec';
   const paint = () => {
     const avail = all.filter(x => isActiveOn(x.part, x.ch, curDate));
+    if (kind === 'challenge' && !avail.length && !partId) kind = 'poomsae';
     if (!avail.some(x => x.part.id === curPart)) curPart = avail[0]?.part.id || null;
     const x = avail.find(a => a.part.id === curPart);
     const done = x && x.ch.mode === 'daily' && doneOn(x, curDate);
+    const k = workoutKind(kind);
+    const tiles = [...(avail.length ? [{ key: 'challenge', icon: '🔥', label: '챌린지' }] : []), ...WORKOUT_KINDS];
     body.innerHTML = `
-      <div class="field"><span>언제 한 거예요?</span>
-        <div class="chips scroll" data-nodrag>${choices.map(c => `<button class="chip ${c.key === curDate ? 'on' : ''}" data-date="${c.key}">${c.label}</button>`).join('')}</div>
-        ${curDate !== choices[0].key ? '<p class="tiny faint">지난 날짜 기록에는 "나중에 기록함" 표시가 붙어요. 최근 7일까지만 남길 수 있어요.</p>' : ''}</div>
-      <div class="field"><span>어떤 챌린지?</span>
-        ${avail.length ? `<div class="chips">${avail.map(a => `<button class="chip ${a.part.id === curPart ? 'on' : ''}" data-part="${a.part.id}">${catIcon(a.ch)} ${esc(a.ch.title || a.ch.exercise)}</button>`).join('')}</div>`
-        : `<p class="muted small">이 날짜에 진행 중인 챌린지가 없어요.</p><button class="btn ghost small" data-act="new">챌린지 만들기</button>`}</div>
-      ${x ? `<div class="card flat" style="margin-bottom:14px"><p class="small muted">${esc(describe(x.ch))}</p>
-        ${x.ch.mode === 'daily'
-          ? `<p style="margin-top:6px;font-weight:800">${done ? '이 날은 이미 완료했어요 ✓' : `오늘 목표: ${esc(goalText(x.ch))}`}</p>`
-          : `<label class="field" style="margin:10px 0 0"><span>몇 ${x.ch.unit === 'sec' ? '초' : x.ch.unit === 'km' ? 'km' : '회'} 했어요?</span>
-              <input class="input" name="amount" type="number" inputmode="decimal" min="0" placeholder="0"></label>
-             <div class="quick">${(x.ch.unit === 'km' ? [1, 3, 5] : x.ch.unit === 'sec' ? [30, 60, 120] : [10, 30, 50, 100]).map(n => `<button data-add="${n}">+${n}</button>`).join('')}</div>`}
-        </div>
-        <label class="field"><span>한 줄 메모 (선택)</span><input class="input" name="memo" maxlength="80" placeholder="예: 오늘 다리 무거웠는데 끝까지!"></label>
-        <label class="check" style="margin-bottom:14px"><input type="checkbox" name="share"> 커뮤니티에도 올리기</label>
-        <button class="btn primary block" data-act="save" ${done ? 'disabled' : ''}>${x.ch.mode === 'daily' ? '완료했어요' : '기록 저장'}</button>` : ''}`;
+      <div class="chips scroll rec-dates" data-nodrag>${choices.map(c => `<button class="chip ${c.key === curDate ? 'on' : ''}" data-date="${c.key}">${c.label}</button>`).join('')}</div>
+      <div class="rec-kinds">${tiles.map(t => `<button class="rec-kind press ${t.key === kind ? 'on' : ''}" data-kind="${t.key}"><span class="em">${t.icon}</span>${t.label}</button>`).join('')}</div>
+      ${kind === 'challenge' ? `
+        <div class="chips" style="margin-bottom:10px">${avail.map(a => `<button class="chip ${a.part.id === curPart ? 'on' : ''}" data-part="${a.part.id}">${catIcon(a.ch)} ${esc(a.ch.title || a.ch.exercise)}</button>`).join('')}</div>
+        ${x ? `<div class="card flat" style="margin-bottom:12px"><p class="small muted">${esc(describe(x.ch))}</p>
+          ${x.ch.mode === 'daily'
+            ? `<p style="margin-top:6px;font-weight:800">${done ? '이 날은 이미 완료했어요 ✓' : `오늘 목표: ${esc(goalText(x.ch))}`}</p>`
+            : `<label class="field" style="margin:10px 0 0"><span>몇 ${x.ch.unit === 'sec' ? '초' : x.ch.unit === 'km' ? 'km' : '회'} 했어요?</span>
+                <input class="input" name="amount" type="number" inputmode="decimal" min="0" placeholder="0" value="${esc(amount)}"></label>
+               <div class="quick">${(x.ch.unit === 'km' ? [1, 3, 5] : x.ch.unit === 'sec' ? [30, 60, 120] : [10, 30, 50, 100]).map(n => `<button data-add="${n}">+${n}</button>`).join('')}</div>`}
+          </div>` : ''}`
+      : `
+        <div class="rec-amount"><input name="amount" type="number" inputmode="decimal" min="0" step="${k.unit === 'km' ? '0.1' : '1'}" placeholder="0" value="${esc(amount)}" aria-label="${k.unit === 'km' ? '거리' : '운동 시간'}"><span>${k.unit === 'km' ? 'km' : '분'}</span></div>
+        <div class="quick">${(k.unit === 'km' ? [1, 3, 5, 10] : [10, 30, 60, 90]).map(n => `<button data-add="${n}">+${n}</button>`).join('')}</div>
+        <div class="rec-level"><span>강도</span>${INTENSITY.map((t, i) => `<button class="${level === i + 1 ? 'on' : ''}" data-level="${i + 1}">${t}</button>`).join('')}</div>
+        <div class="rec-photos">${photos.map((p, i) => `<button class="thumb" data-rm="${i}" aria-label="사진 빼기"><img src="${p.url}" alt=""><i>✕</i></button>`).join('')}
+          ${photos.length < MAX_PHOTOS ? '<label class="add-photo press" aria-label="사진 추가">📷<input type="file" accept="image/*" multiple hidden></label>' : ''}</div>`}
+      <input class="input" name="memo" maxlength="${kind === 'challenge' ? 80 : 200}" placeholder="한 줄 메모 (선택) · 예: 고려 5번, 발목 조심" value="${esc(memo)}" style="margin:12px 0">
+      <button class="btn primary block" data-act="save" ${(kind === 'challenge' && (!x || done)) ? 'disabled' : ''}>저장</button>
+      <p class="tiny faint" style="text-align:center;margin-top:8px">저장하면 커뮤니티에 자동으로 올라가요${curDate !== choices[0].key ? ' · 지난 날짜는 "나중에 기록" 표시가 붙어요' : ''}</p>`;
+  };
+  const keep = () => {   // 다시 그리기 전에 적던 값 보관
+    const a = body.querySelector('[name=amount]'); if (a) amount = a.value;
+    const m = body.querySelector('[name=memo]'); if (m) memo = m.value;
   };
   paint();
   const s = sheet({ title: '기록하기', content: body, tall: false });
-  on(body, '[data-date]', 'click', (e, b) => { curDate = b.dataset.date; paint(); });
-  on(body, '[data-part]', 'click', (e, b) => { curPart = b.dataset.part; paint(); });
-  on(body, '[data-add]', 'click', (e, b) => { const i = body.querySelector('[name=amount]'); i.value = (Number(i.value) || 0) + Number(b.dataset.add); spring(i, {}, { transform: t => `scale(${1.04 - 0.04 * t})` }); });
-  on(body, '[data-act=new]', 'click', () => { s.close(); router.go('challenge-new'); });
+  on(body, '[data-date]', 'click', (e, b) => { keep(); curDate = b.dataset.date; paint(); });
+  on(body, '[data-kind]', 'click', (e, b) => { keep(); if (b.dataset.kind !== kind) amount = ''; kind = b.dataset.kind; paint(); });
+  on(body, '[data-part]', 'click', (e, b) => { keep(); curPart = b.dataset.part; amount = ''; paint(); });
+  on(body, '[data-level]', 'click', (e, b) => { keep(); level = Number(b.dataset.level); paint(); });
+  on(body, '[data-add]', 'click', (e, b) => { const i = body.querySelector('[name=amount]'); i.value = Math.round(((Number(i.value) || 0) + Number(b.dataset.add)) * 10) / 10; spring(i, {}, { transform: t => `scale(${1.04 - 0.04 * t})` }); });
+  on(body, '[data-rm]', 'click', (e, b) => { keep(); const [p] = photos.splice(Number(b.dataset.rm), 1); URL.revokeObjectURL(p.url); paint(); });
+  body.addEventListener('change', async e => {
+    if (e.target.type !== 'file') return;
+    keep();
+    for (const f of [...e.target.files].slice(0, MAX_PHOTOS - photos.length)) {
+      try { const blob = await prepare(f); photos.push({ blob, url: URL.createObjectURL(blob) }); } catch { toast('사진을 열지 못했어요'); }
+    }
+    paint();
+  });
   on(body, '[data-act=save]', 'click', async (e, btn) => {
-    const x = all.find(a => a.part.id === curPart);
-    const amount = x.ch.mode === 'daily' ? dailyAmount(x.ch) : Number(body.querySelector('[name=amount]').value);
-    const memo = body.querySelector('[name=memo]').value;
-    const share = body.querySelector('[name=share]').checked;
+    keep();
     try {
       btn.disabled = true;
-      curDate = recordDate({ picked: curDate, openedOn: choices[0].key });
-      await api.entries.add({ partId: curPart, date: curDate, amount, memo });
+      const day = recordDate({ picked: curDate, openedOn: choices[0].key });
+      if (kind === 'challenge') {
+        const x = all.find(a => a.part.id === curPart);
+        await api.entries.add({ partId: curPart, date: day, amount: x.ch.mode === 'daily' ? dailyAmount(x.ch) : Number(amount), memo });
+      } else {
+        if (!(Number(amount) > 0)) { btn.disabled = false; toast(workoutKind(kind).unit === 'km' ? '몇 km 했는지 적어 주세요' : '몇 분 했는지 적어 주세요'); return; }
+        await api.workouts.log({ kind, amount: Number(amount), intensity: level, memo, photos: photos.map(p => p.blob), date: day });
+        localStorage.setItem(LAST_KIND, kind);
+      }
       btn.classList.add('done');
-      btn.textContent = '✓ 저장했어요';
+      btn.textContent = '✓ 기록했어요';
       stamp(btn);
       changed();
-      setTimeout(() => {
-        s.close();
-        if (share) {
-          const dayN = x.ch.mode === 'daily' ? completedDates(x.ch, [...x.entries, { date: curDate, amount }]).length : null;
-          router.go('compose', { tag: { title: goalText(x.ch), day: dayN, date: curDate }, text: memo });
-        }
-      }, 650);
+      setTimeout(() => { s.close(); toast('커뮤니티에 올라갔어요'); }, 650);
     } catch (err) {
       btn.disabled = false;
       toast(err.message);

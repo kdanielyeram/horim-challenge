@@ -21,21 +21,13 @@ const LAUNCHED = 'horim:launched';
 const reloaded = performance.getEntriesByType?.('navigation')?.[0]?.type === 'reload';
 const launch = !reloaded && !sessionStorage.getItem(LAUNCHED);
 try { sessionStorage.setItem(LAUNCHED, '1'); } catch { /* 괜찮다 */ }
-let splash = null;
+// 시작 화면은 index.html 에 미리 그려져 있다(폰 아이콘 화면 → 바로 로고, 빈 틈 없이). 짧게 보여 주고 넘어간다.
+const SPLASH_MS = 1500;
+let splash = document.getElementById('splash');
 let skip = () => {};
-const held = launch ? new Promise(r => { skip = r; setTimeout(r, 2600); }) : null;   // 읽을 시간, 탭하면 바로 넘김
-if (launch) {
-  splash = document.createElement('div');
-  splash.className = 'splash';
-  splash.innerHTML = `<div class="splash-in"><img src="icons/splash-512.png" alt="호림태권도">
-    <blockquote>시작하기 위해 위대해질 필요는 없지만,<br>위대해지기 위해서는 시작해야 한다.</blockquote>
-    <cite>레스 브라운 (Les Brown)</cite></div>`;
-  splash.addEventListener('click', () => skip());
-  document.getElementById('app').append(splash);
-  splash.querySelector('.splash-in').animate(
-    [{ opacity: 0, transform: 'translateY(8px)' }, { opacity: 1, transform: 'none' }],
-    { duration: 700, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'forwards' });
-}
+const held = launch && splash ? new Promise(r => { skip = r; setTimeout(r, SPLASH_MS); }) : null;   // 탭하면 바로 넘김
+if (held) splash.addEventListener('click', () => skip());
+else { splash?.remove(); splash = null; }
 
 let me, offline = api.mode === 'offline';
 if (!offline) {
@@ -45,7 +37,7 @@ if (offline) showOffline(); else router.start(rootFor(me));
 api.onRemoteChange?.(() => { if (document.visibilityState === 'visible') changed(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') changed(); });
 if (splash) {
-  await splash.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 320, fill: 'forwards' }).finished;
+  await splash.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, fill: 'forwards' }).finished;
   splash.remove();
 }
 syncBarColor();   // 시작 화면(흰색)이 끝나면 위 상태 표시줄을 화면 바탕색으로

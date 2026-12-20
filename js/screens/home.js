@@ -29,6 +29,7 @@ export function registerHome() {
             <button class="me-btn" data-act="me" aria-label="내 현황"></button></div></header>
         <div class="banners"></div>
         <section class="card ink streak-card"></section>
+        <button class="card trained-card press" data-act="trained"></button>
         <div class="section-title"><h2>오늘의 챌린지</h2><button class="link" data-act="record">+ 기록하기</button></div>
         <div class="hscroll today-list"></div>
         <div class="section-title"><h2>호림 달력</h2><span class="small muted">날짜를 누르면 누가 했는지 보여요</span></div>
@@ -38,7 +39,8 @@ export function registerHome() {
         <div class="section-title"><h2>순위</h2><span class="small muted">꾸준할수록 올라가요</span></div>
         <div class="seg" data-seg="range"><span class="seg-pill"></span><button data-v="day">오늘</button><button class="on" data-v="week">이번 주</button><button data-v="month">이번 달</button></div>
         <div class="chips scroll" style="margin-top:10px">${['', ...CLASSES].map(c => `<button class="chip ${c === '' ? 'on' : ''}" data-cls="${c}">${c || '전체'}</button>`).join('')}</div>
-        <section class="rank-area"></section>`;
+        <section class="rank-area"></section>
+        <button class="fab fab-wide" data-act="record" aria-label="기록하기">＋ 기록</button>`;
 
       const $ = s => el.querySelector(s);
 
@@ -84,6 +86,18 @@ export function registerHome() {
             <p class="tiny muted">${st.doneToday ? '오늘 몫 완료 🐯' : st.current ? '오늘 하면 이어져요' : '오늘부터 시작!'}</p></div>`;
         countUp($('.streak-num'), 0, st.current, 800);
         stagger($('.streak-card').querySelectorAll('.paws svg'), { y: 6, step: 40 });
+      };
+
+      // 오늘 훈련한 수련생 수(운동 기록·챌린지 완료를 남긴 사람)
+      const paintTrained = async () => {
+        let t;
+        try { t = await api.workouts.today(); } catch { return; }
+        const pct = t.total ? Math.round((t.count / t.total) * 100) : 0;
+        const shown = t.names.slice(0, 5);
+        $('.trained-card').innerHTML = `<div class="row between"><p class="small muted">오늘 훈련한 수련생</p><span class="faint small">커뮤니티 ›</span></div>
+          <div class="row" style="align-items:baseline;gap:4px;margin-top:2px"><span class="trained-num">${t.count}</span><b>명</b><span class="small muted">&nbsp;/ 전체 ${t.total}명</span></div>
+          <div class="progress" style="margin-top:8px"><i style="width:${pct}%"></i></div>
+          <p class="tiny muted" style="margin-top:8px">${t.count ? `${shown.map(esc).join(' · ')}${t.names.length > shown.length ? ` 외 ${t.names.length - shown.length}명` : ''}` : '아직 아무도 기록하지 않았어요. 첫 기록을 남겨 보세요!'}</p>`;
       };
 
       const paintToday = () => {
@@ -201,7 +215,7 @@ export function registerHome() {
         try {
           [data, mine] = await Promise.all([api.entries.range({ from: lo, to: hi }), api.challenges.myParticipations()]);
         } catch (er) { toast(navigator.onLine === false ? '인터넷 연결을 확인해 주세요' : er.message); if (!data) return; }
-        paintHeader(); paintBanners(); paintStreak(); paintToday(); paintCalendar(); paintRank();
+        paintHeader(); paintBanners(); paintStreak(); paintTrained(); paintToday(); paintCalendar(); paintRank();
       }
 
       on(el, '[data-act]', 'click', async (e, b) => {
@@ -210,6 +224,7 @@ export function registerHome() {
         if (act === 'notices') router.go('notices');
         if (act === 'me') router.go('my-status');
         else if (act === 'record') openRecord();
+        else if (act === 'trained') router.go('community');
         else if (act === 'new') router.go('challenge-new');
         else if (act === 'prev' || act === 'next') {
           const [y, m] = month.split('-').map(Number);

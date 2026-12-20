@@ -142,3 +142,34 @@ test('feed filter by division and 지도진 asks the server only for those autho
   assert.deepEqual((await api.posts.feed({ filter: 'coach' })).map(p => p.text), ['지도진 글']);
   assert.deepEqual((await api.posts.feed({ filter: '성인부' })).map(p => p.text), []);
 });
+
+test('a workout record goes to the server as one log_workout call and comes back with its record', async () => {
+  const c = fakeClient({
+    members: [{ id: 'm1', nickname: '민준', grade: '고1', cls: '고등부', rank: '', role: 'member', status: 'approved', created_at: 't' }],
+    posts: [{ id: 'p', member_id: 'm1', text: '고려', photos: [], challenge_tag: null, created_at: '2026-12-20T03:00:00Z', work_date: '2026-12-19',
+      workout: { kind: 'poomsae', amount: 40, unit: 'min', intensity: 3 }, cheers: [], comments: [{ count: 0 }] }],
+  }, { me: () => ME, log_workout: () => ({ id: 'p' }) });
+  const api = await createSupa({ client: c });
+  const p = await api.workouts.log({ kind: 'poomsae', amount: 40, intensity: 3, memo: '고려', date: '2026-12-19' });
+  const call = c.calls.find(x => x.rpc === 'log_workout');
+  assert.deepEqual(call.args, { p_kind: 'poomsae', p_amount: 40, p_intensity: 3, p_memo: '고려', p_photos: [], p_date: '2026-12-19' });
+  assert.deepEqual(p.workout, { kind: 'poomsae', amount: 40, unit: 'min', intensity: 3 });
+  assert.equal(p.workDate, '2026-12-19');
+  assert.equal(p.late, true);
+});
+
+test('today counts students (not coaches) with a record dated today', async () => {
+  const { todayKST } = await import('../js/core/dates.js');
+  const t = todayKST();
+  const c = fakeClient({
+    members: [
+      { id: 'c1', nickname: '관장님', grade: '사범', cls: '성인부', rank: '', role: 'coach', status: 'approved', created_at: 't' },
+      { id: 'm1', nickname: '민준', grade: '고1', cls: '고등부', rank: '', role: 'member', status: 'approved', created_at: 't' },
+      { id: 'm2', nickname: '서연', grade: '중3', cls: '중등부', rank: '', role: 'member', status: 'approved', created_at: 't' },
+      { id: 'm3', nickname: '새싹', grade: '중3', cls: '중등부', rank: '', role: 'member', status: 'pending', created_at: 't' },
+    ],
+    posts: [{ member_id: 'c1', work_date: t }, { member_id: 'm1', work_date: t }, { member_id: 'm1', work_date: t }, { member_id: 'm2', work_date: '2000-01-01' }],
+  }, { me: () => ME });
+  const api = await createSupa({ client: c });
+  assert.deepEqual(await api.workouts.today(), { count: 1, total: 2, names: ['민준'] });
+});

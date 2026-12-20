@@ -1,6 +1,6 @@
 // localStorage 데모 백엔드. Supabase 백엔드(supa.js)와 같은 인터페이스.
 import { todayKST, startDateFor, canRecordOn, isLate, addDays } from '../core/dates.js';
-import { GRADES, divisionOf, beltsFor, NOTICE_KINDS, feedMatch } from '../core/catalog.js';
+import { GRADES, divisionOf, beltsFor, NOTICE_KINDS, feedMatch, workoutKind, WORKOUT_MAX } from '../core/catalog.js';
 import { isDayComplete, activeDatesByMember, streakOf } from '../core/scoring.js';
 import { dailyAmount, MAX_ENTRY } from '../core/catalog.js';
 
@@ -53,6 +53,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
     const author = db.members.find(m => m.id === p.memberId);
     return {
       id: p.id, text: p.text, challengeTag: p.challengeTag || null, createdAt: p.createdAt,
+      workout: p.workout || null, workDate: p.workDate || null, late: !!p.workDate && p.workDate < todayKST(new Date(p.createdAt)),
       photos: p.photos.map(path => db.photos[path]).filter(Boolean),
       author: pub(author),
       cheers: db.cheers.filter(c => c.postId === p.id).length,
@@ -242,6 +243,9 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         }
         const e = { id: uid(), participationId: part.id, memberId: me.id, date, amount: n, memo: String(memo).slice(0, 80), late: isLate(date, now()), createdAt: iso() };
         db.entries.push(e);
+        const unitOf = ch.mode === 'daily' ? null : ch.unit;
+        db.posts.push({ id: uid(), memberId: me.id, text: e.memo, photos: [], challengeTag: null, hidden: false, createdAt: e.createdAt, workDate: date, entryId: e.id,
+          workout: { kind: 'challenge', label: String(ch.title || ch.exercise || '').slice(0, 60), amount: n, unit: unitOf || ch.unit, daily: ch.mode === 'daily' } });
         save(db);
         return e;
       },
@@ -252,6 +256,10 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         if (!e || e.memberId !== me.id) fail('본인 기록만 지울 수 있어요');
         if (e.createdAt.slice(0, 10) && todayKST(new Date(e.createdAt)) !== todayKST(now())) fail('기록한 당일에만 취소할 수 있어요');
         db.entries = db.entries.filter(x => x.id !== entryId);
+        const gone = new Set(db.posts.filter(p => p.entryId === entryId).map(p => p.id));
+        db.posts = db.posts.filter(p => !gone.has(p.id));
+        db.cheers = db.cheers.filter(c => !gone.has(c.postId));
+        db.comments = db.comments.filter(c => !gone.has(c.postId));
         save(db);
       },
       async range({ from, to }) {
@@ -276,6 +284,42 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
           if (n) byMember[mid] = n;
         }
         return { members, parts, entries, challenges: challenges.filter(c => parts.some(p => p.challengeId === c.id)), seeds: { date: seedDate, byMember } };
+      },
+    },
+
+    workouts: {
+      async log({ kind, amount, intensity = 2, memo = '', photos = [], date = null }) {
+        const db = load();
+        const me = needApproved(db);
+        const k = workoutKind(kind);
+        if (!k) fail('운동 종류를 골라 주세요');
+        const n = Math.round(Number(amount) * 10) / 10;
+        if (!(n > 0)) fail('숫자를 적어 주세요');
+        if (n > WORKOUT_MAX[k.unit]) fail(`한 번에 기록할 수 있는 숫자를 넘었어요 (최대 ${WORKOUT_MAX[k.unit]})`);
+        const d = date || todayKST(now());
+        if (!canRecordOn(d, now())) fail('최근 7일까지만 기록할 수 있어요');
+        if (photos.length > 4) fail('사진은 4장까지 올릴 수 있어요');
+        const paths = [];
+        for (const b of photos) {
+          const path = `${me.id}/${uid()}.jpg`;
+          db.photos[path] = await blobToDataUrl(b);
+          paths.push(path);
+        }
+        const lv = [1, 2, 3, 4].includes(Number(intensity)) ? Number(intensity) : 2;
+        const p = { id: uid(), memberId: me.id, text: String(memo).trim().slice(0, 200), photos: paths, challengeTag: null, hidden: false, createdAt: iso(), workDate: d,
+          workout: { kind: k.key, amount: n, unit: k.unit, intensity: lv } };
+        db.posts.push(p);
+        save(db);
+        return postView(db, p, me);
+      },
+      async today() {
+        const db = load();
+        needApproved(db);
+        const t = todayKST(now());
+        const students = db.members.filter(m => m.status === 'approved' && m.role !== 'coach');
+        const ids = new Set(db.posts.filter(p => !p.hidden && p.workout && p.workDate === t).map(p => p.memberId));
+        const names = students.filter(m => ids.has(m.id)).map(m => m.nickname);
+        return { count: names.length, total: students.length, names };
       },
     },
 
@@ -304,7 +348,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         const me = needApproved(db);
         const byId = new Map(db.members.map(m => [m.id, m]));
         return db.posts
-          .filter(p => !p.hidden && byId.has(p.memberId))
+          .filter(p => !p.hidden && p.workout && byId.has(p.memberId))
           .filter(p => feedMatch(filter, byId.get(p.memberId)))
           .filter(p => !before || p.createdAt < before)
           .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : db.posts.indexOf(b) - db.posts.indexOf(a)))
@@ -316,7 +360,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         const me = needApproved(db);
         const ok = new Set(db.members.map(m => m.id));
         return db.posts
-          .filter(p => !p.hidden && p.photos.length && ok.has(p.memberId))
+          .filter(p => !p.hidden && p.workout && p.photos.length && ok.has(p.memberId))
           .filter(p => !before || p.createdAt < before)
           .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : db.posts.indexOf(b) - db.posts.indexOf(a)))
           .slice(0, limit)

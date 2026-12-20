@@ -117,8 +117,8 @@ test('invite needs accept and notifies', async () => {
 test('photo posts appear in both feeds, text posts only in feed', async () => {
   const { api } = await setup();
   await api.auth.login({ nickname: '민준', pin: '2222' });
-  await api.posts.create({ text: '글만', photos: [] });
-  await api.posts.create({ text: '사진', photos: [new Blob(['x'], { type: 'image/jpeg' })] });
+  await api.workouts.log({ kind: 'kick', amount: 20, intensity: 2, memo: '글만' });
+  await api.workouts.log({ kind: 'kick', amount: 20, intensity: 2, memo: '사진', photos: [new Blob(['x'], { type: 'image/jpeg' })] });
   const feed = await api.posts.feed({ filter: 'all' });
   const photos = await api.posts.photoFeed({});
   assert.deepEqual(feed.map(p => p.text), ['사진', '글만']);
@@ -128,7 +128,7 @@ test('photo posts appear in both feeds, text posts only in feed', async () => {
 test('cheer toggles and notifies author', async () => {
   const { api } = await setup();
   await api.auth.login({ nickname: '민준', pin: '2222' });
-  const p = await api.posts.create({ text: '오늘 완료', photos: [] });
+  const p = await api.workouts.log({ kind: 'etc', amount: 10, intensity: 2, memo: '오늘 완료' });
   await api.auth.logout();
   await api.auth.login({ nickname: '관장님', pin: '1111' });
   await api.posts.cheer(p.id, true);
@@ -144,11 +144,11 @@ test('cheer toggles and notifies author', async () => {
 test('cannot delete someone else post, coach can hide', async () => {
   const { api } = await setup();
   await api.auth.login({ nickname: '관장님', pin: '1111' });
-  const p = await api.posts.create({ text: '공지 같은 글', photos: [] });
+  const p = await api.workouts.log({ kind: 'etc', amount: 10, intensity: 2, memo: '공지 같은 글' });
   await api.auth.logout();
   await api.auth.login({ nickname: '민준', pin: '2222' });
   await assert.rejects(api.posts.remove(p.id), /본인 글만/);
-  const mine = await api.posts.create({ text: '내 글', photos: [] });
+  const mine = await api.workouts.log({ kind: 'etc', amount: 10, intensity: 2, memo: '내 글' });
   await api.auth.logout();
   await api.auth.login({ nickname: '관장님', pin: '1111' });
   await api.admin.hidePost(mine.id);
@@ -161,7 +161,7 @@ test('withdraw deletes posts and entries', async () => {
   const ch = await api.challenges.create({ ...daily }, { inviteIds: [], startOption: 'today' });
   const { part } = (await api.challenges.myParticipations()).find(x => x.ch.id === ch.id);
   await api.entries.add({ partId: part.id, date: '2026-12-20', amount: 30 });
-  await api.posts.create({ text: '안녕', photos: [] });
+  await api.workouts.log({ kind: 'etc', amount: 10, intensity: 2, memo: '안녕' });
   await api.auth.withdraw();
   await api.auth.login({ nickname: '관장님', pin: '1111' });
   assert.equal((await api.posts.feed({ filter: 'all' })).length, 0);
@@ -365,14 +365,77 @@ test('notices have title, category and pin; pinned come first', async () => {
 test('community feed filters by division and by 지도진 (coaches are not in a division)', async () => {
   const { api } = await setup();
   await api.auth.login({ nickname: '민준', pin: '2222' });   // 고1 → 고등부
-  await api.posts.create({ text: '고등부 글', photos: [] });
+  await api.workouts.log({ kind: 'etc', amount: 10, intensity: 2, memo: '고등부 글' });
   await api.auth.logout();
   await api.auth.login({ nickname: '관장님', pin: '1111' }); // 사범 → 지도진
-  await api.posts.create({ text: '지도진 글', photos: [] });
+  await api.workouts.log({ kind: 'etc', amount: 10, intensity: 2, memo: '지도진 글' });
   const texts = async filter => (await api.posts.feed({ filter })).map(p => p.text);
   assert.deepEqual(await texts('고등부'), ['고등부 글']);
   assert.deepEqual(await texts('성인부'), []);
   assert.deepEqual(await texts('중등부'), []);
   assert.deepEqual(await texts('coach'), ['지도진 글']);
   assert.deepEqual(await texts('all'), ['지도진 글', '고등부 글']);
+});
+
+
+const today = '2026-12-20';
+test('a workout record appears in the community feed by itself', async () => {
+  const { api } = await setup();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  await api.workouts.log({ kind: 'poomsae', amount: 40, intensity: 3, memo: '고려 5번', date: today });
+  const [p] = await api.posts.feed({ filter: 'all' });
+  assert.deepEqual(p.workout, { kind: 'poomsae', amount: 40, unit: 'min', intensity: 3 });
+  assert.equal(p.text, '고려 5번');
+  assert.equal(p.workDate, today);
+  assert.equal(p.late, false);
+});
+
+test('workout records are checked: kind, amount, recent 7 days', async () => {
+  const { api } = await setup();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  await assert.rejects(api.workouts.log({ kind: 'nap', amount: 10, intensity: 2 }), /운동 종류/);
+  await assert.rejects(api.workouts.log({ kind: 'run', amount: 0, intensity: 2 }), /숫자/);
+  await assert.rejects(api.workouts.log({ kind: 'run', amount: 301, intensity: 2 }), /최대 300/);
+  await assert.rejects(api.workouts.log({ kind: 'run', amount: 5, intensity: 2, date: '2026-12-13' }), /최근 7일/);
+  const late = await api.workouts.log({ kind: 'run', amount: 5.5, intensity: 9, date: '2026-12-18' });
+  assert.equal(late.late, true);
+  assert.equal(late.workout.unit, 'km');
+  assert.equal(late.workout.intensity, 2);   // 이상한 강도는 '적당'으로
+});
+
+test('checking off a challenge posts it to the feed, cancelling it takes the post away', async () => {
+  const { api } = await setup();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  const ch = await api.challenges.create({ ...daily }, { inviteIds: [], startOption: 'today' });
+  const { part } = (await api.challenges.myParticipations()).find(x => x.ch.id === ch.id);
+  const e = await api.entries.add({ partId: part.id, date: today, amount: 30, memo: '끝!' });
+  const [p] = await api.posts.feed({ filter: 'all' });
+  assert.equal(p.workout.kind, 'challenge');
+  assert.equal(p.workout.label, '푸시업');
+  assert.equal(p.workout.amount, 30);
+  assert.equal(p.text, '끝!');
+  await api.entries.remove(e.id);
+  assert.equal((await api.posts.feed({ filter: 'all' })).length, 0);
+});
+
+test('free posts without a record stay out of the community feed', async () => {
+  const { api } = await setup();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  await api.posts.create({ text: '그냥 일기', photos: [] });
+  assert.equal((await api.posts.feed({ filter: 'all' })).length, 0);
+});
+
+test('home shows how many students trained today', async () => {
+  const { api } = await setup();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  await api.workouts.log({ kind: 'kick', amount: 30, intensity: 2, date: today });
+  await api.workouts.log({ kind: 'run', amount: 3, intensity: 2, date: today });
+  await api.workouts.log({ kind: 'run', amount: 3, intensity: 2, date: '2026-12-19' });
+  await api.auth.logout();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  await api.workouts.log({ kind: 'kick', amount: 30, intensity: 2, date: today });   // 사범님은 수련생 수에 안 들어감
+  const t = await api.workouts.today();
+  assert.equal(t.count, 1);
+  assert.equal(t.total, 1);
+  assert.deepEqual(t.names, ['민준']);
 });

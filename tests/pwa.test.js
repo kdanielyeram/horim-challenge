@@ -44,3 +44,14 @@ test('fix: only this app\'s old caches are cleared (other apps on the same site 
 test('fix: a file missing from the cache is fetched fresh, not from the browser\'s short-term copy', () => {
   assert.match(sw, /fetch\(e\.request,\s*\{\s*cache:\s*'no-cache'\s*\}\)/);
 });
+
+test('launch screen is in the page itself (no gap after the phone\'s icon screen) and short', () => {
+  const html = readFileSync(new URL('index.html', root), 'utf8');
+  const app = readFileSync(new URL('js/app.js', root), 'utf8');
+  const m = JSON.parse(readFileSync(new URL('manifest.webmanifest', root), 'utf8'));
+  assert.match(html, /id="splash"[\s\S]*splash-512\.png/);
+  assert.match(html, /no-splash/, 'reload must not show the logo');
+  assert.equal(m.background_color.toUpperCase(), '#FFFFFF', 'phone icon screen and launch screen share the same white');
+  const ms = Number(app.match(/SPLASH_MS = (\d+)/)[1]);
+  assert.ok(ms <= 1600, `launch screen too long: ${ms}ms`);
+});

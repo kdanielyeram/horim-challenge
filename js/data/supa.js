@@ -1,6 +1,7 @@
 // Supabase 백엔드. local.js 와 같은 인터페이스.
 // 쓰기는 전부 supabase/schema.sql 의 RPC 함수로, 읽기는 RLS 로 보호된 테이블에서.
 import { feedMatch } from '../core/catalog.js';
+import { todayKST } from '../core/dates.js';
 
 const BUCKET = 'photos';
 const SIGN_SECONDS = 3600;
@@ -80,6 +81,7 @@ export async function createSupa({ url, key, client } = {}) {
     const [members, urls, mid] = await Promise.all([memberMap(), sign(list.flatMap(p => p.photos || [])), myId()]);
     return list.filter(p => members.has(p.member_id)).map(p => ({
       id: p.id, text: p.text, challengeTag: p.challenge_tag || null, createdAt: p.created_at,
+      workout: p.workout || null, workDate: p.work_date || null, late: !!p.work_date && p.work_date < todayKST(new Date(p.created_at)),
       photos: (p.photos || []).map(x => urls.get(x)).filter(Boolean),
       author: members.get(p.member_id),
       cheers: (p.cheers || []).length,
@@ -90,8 +92,47 @@ export async function createSupa({ url, key, client } = {}) {
   };
   const comment = (r, members) => ({ id: r.id, postId: r.post_id, memberId: r.member_id, text: r.text, createdAt: r.created_at, author: members.get(r.member_id) });
 
+  // 사진 올리기(실패하면 올린 것까지 지우고 멈춤)
+  const upload = async photos => {
+    if (photos.length > 4) fail('사진은 4장까지 올릴 수 있어요');
+    const mid = await myId();
+    const paths = [];
+    try {
+      for (const blob of photos) {
+        const path = `${mid}/${globalThis.crypto.randomUUID()}.jpg`;
+        const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg', upsert: false });
+        if (error) fail('사진을 올리지 못했어요. 인터넷 연결을 확인해 주세요');
+        paths.push(path);
+      }
+      return paths;
+    } catch (e) {
+      await removePhotos(paths).catch(() => {});
+      throw e;
+    }
+  };
+
   const api = {
     mode: 'server',
+    workouts: {
+      async log({ kind, amount, intensity = 2, memo = '', photos = [], date = null }) {
+        const paths = await upload(photos);
+        try {
+          const p = await call('log_workout', { p_kind: kind, p_amount: Number(amount), p_intensity: Number(intensity), p_memo: memo, p_photos: paths, p_date: date });
+          return api.posts.get(p.id);
+        } catch (e) {
+          await removePhotos(paths).catch(() => {});
+          throw e;
+        }
+      },
+      async today() {
+        const t = todayKST();
+        const [list, members] = await Promise.all([allRows(() => sb.from('posts').select('member_id').eq('work_date', t)), memberMap()]);
+        const ids = new Set(list.map(r => r.member_id));
+        const students = [...members.values()].filter(m => m.status === 'approved' && m.role !== 'coach');
+        const names = students.filter(m => ids.has(m.id)).map(m => m.nickname);
+        return { count: names.length, total: students.length, names };
+      },
+    },
     auth: {
       checkJoinCode: code => call('check_join_code', { code: String(code) }),
       async checkNickname({ joinCode, nickname }) {
@@ -194,16 +235,8 @@ export async function createSupa({ url, key, client } = {}) {
 
     posts: {
       async create({ text = '', photos = [], challengeTag = null }) {
-        if (photos.length > 4) fail('사진은 4장까지 올릴 수 있어요');
-        const mid = await myId();
-        const paths = [];
+        const paths = await upload(photos);
         try {
-          for (const blob of photos) {
-            const path = `${mid}/${globalThis.crypto.randomUUID()}.jpg`;
-            const { error } = await sb.storage.from(BUCKET).upload(path, blob, { contentType: 'image/jpeg', upsert: false });
-            if (error) fail('사진을 올리지 못했어요. 인터넷 연결을 확인해 주세요');
-            paths.push(path);
-          }
           const p = await call('create_post', { p_text: text, p_photos: paths, p_tag: challengeTag });
           return api.posts.get(p.id);
         } catch (e) {
@@ -212,7 +245,7 @@ export async function createSupa({ url, key, client } = {}) {
         }
       },
       async feed({ filter = 'all', before = null, limit = 20 } = {}) {
-        let q = sb.from('posts').select(POST_COLS).order('created_at', { ascending: false }).limit(limit);
+        let q = sb.from('posts').select(POST_COLS).not('workout', 'is', null).order('created_at', { ascending: false }).limit(limit);
         if (before) q = q.lt('created_at', before);
         if (filter !== 'all') {
           const members = await memberMap();
@@ -222,7 +255,7 @@ export async function createSupa({ url, key, client } = {}) {
         return views(await rows(q));
       },
       async photoFeed({ before = null, limit = 30 } = {}) {
-        let q = sb.from('posts').select(POST_COLS).not('photos', 'eq', '{}').order('created_at', { ascending: false }).limit(limit);
+        let q = sb.from('posts').select(POST_COLS).not('workout', 'is', null).not('photos', 'eq', '{}').order('created_at', { ascending: false }).limit(limit);
         if (before) q = q.lt('created_at', before);
         return views(await rows(q));
       },

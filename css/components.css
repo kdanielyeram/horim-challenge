@@ -111,6 +111,7 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 .seal-ring { position: absolute; z-index: 89; pointer-events: none; border-radius: 50%; border: 3px solid var(--crimson); }
 
 /* ── 첫 화면 · 가입 */
+.no-splash .splash { display: none; }
 .splash { position: absolute; inset: 0; display: grid; place-items: center; background: #fff; z-index: 100; }
 .splash-in { display: grid; justify-items: center; gap: 0; }
 .splash img { width: min(84vw, 380px); height: auto; margin: -24% 0 -22%; }   /* 정사각 그림의 위아래 빈칸을 줄인다 */
@@ -363,3 +364,34 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 .check-log { max-height: 46vh; overflow: auto; background: var(--surface-2); border-radius: 12px; padding: 8px 10px; font-size: 12px; line-height: 1.55; }
 .check-log p { margin: 0; }
 .check-log span { color: var(--text-3); margin-right: 8px; font-variant-numeric: tabular-nums; }
+
+/* ── 기록하기 팝업 */
+.rec-dates { margin-bottom: 12px; }
+.rec-kinds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 14px; }
+.rec-kind { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 4px; border-radius: 14px; background: var(--surface-2); font-weight: 800; font-size: 13px; color: var(--text-2); border: 2px solid transparent; }
+.rec-kind .em { font-size: 24px; line-height: 1; }
+.rec-kind.on { background: color-mix(in srgb, var(--crimson) 10%, var(--surface)); border-color: var(--crimson); color: var(--text); }
+.rec-amount { display: flex; align-items: baseline; justify-content: center; gap: 6px; padding: 10px 0 6px; }
+.rec-amount input { width: 150px; border: 0; background: transparent; font-size: 44px; font-weight: 900; text-align: right; color: var(--text); font-variant-numeric: tabular-nums; }
+.rec-amount input:focus { outline: none; }
+.rec-amount span { font-size: 20px; font-weight: 800; color: var(--text-2); }
+.rec .quick { justify-content: center; }
+.rec-level { display: grid; grid-template-columns: auto repeat(4, 1fr); align-items: center; gap: 6px; margin-top: 14px; padding: 4px; border-radius: 14px; background: var(--surface-2); }
+.rec-level span { padding: 0 8px 0 6px; font-weight: 800; font-size: 13px; }
+.rec-level button { height: 38px; border-radius: 10px; font-weight: 800; font-size: 13px; color: var(--text-2); }
+.rec-level button.on { background: var(--crimson); color: #fff; }
+.rec-photos { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 14px; }
+.rec-photos .thumb i { position: absolute; top: 4px; right: 4px; width: 20px; height: 20px; border-radius: 50%; background: rgba(0,0,0,.6); color: #fff; font-size: 11px; font-style: normal; display: grid; place-items: center; }
+.rec-photos .add-photo, .rec-photos .thumb { width: 64px; height: 64px; }
+
+/* + 기록 버튼(홈·커뮤니티 오른쪽 아래) */
+.fab-wide { position: fixed; width: auto; height: 52px; padding: 0 20px; border-radius: 26px; font-size: 16px; font-weight: 900; gap: 4px; right: max(20px, calc(50vw - 260px + 20px)); }
+
+/* 커뮤니티 기록 한 줄 */
+.work-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.work-kind { padding: 4px 10px; border-radius: 10px; background: color-mix(in srgb, var(--crimson) 10%, transparent); color: var(--crimson); font-weight: 800; font-size: 12.5px; }
+.work-line b { font-size: 15px; }
+
+/* 홈: 오늘 훈련한 수련생 */
+.trained-card { display: block; width: 100%; text-align: left; margin-top: 12px; }
+.trained-num { font-size: 30px; font-weight: 900; font-variant-numeric: tabular-nums; }

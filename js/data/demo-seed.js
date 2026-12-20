@@ -43,12 +43,15 @@ export async function seed() {
   db.parts.push({ id: id(), challengeId: chs[3].id, memberId: me.id, status: 'invited', startDate: null, invitedBy: people[3].id });
   db.notifs.push({ id: id(), memberId: me.id, kind: 'invite', refId: db.parts.at(-1).id, fromId: people[3].id, read: false, createdAt: iso(0) });
   const photo = (bg, e, tx) => { const path = `${me.id}/${id()}.jpg`; db.photos[path] = svg(bg, e, tx); return path; };
+  const day = d => addDays(t, -Math.floor(d));
+  const rec = (m, d, workout, text, photos = []) => ({ id: id(), memberId: m.id, text, photos, challengeTag: null, createdAt: iso(d), hidden: false, workDate: day(d), workout });
   db.posts.push(
-    { id: id(), memberId: people[1].id, text: '옆차기 90개 끝! 다리가 후들후들하지만 내일도 간다 🔥', photos: [photo(['#1F2E7A', '#3D52C4'], '🦵', '옆차기 DAY 6')], challengeTag: { title: '옆차기 양발 30회 × 3세트', day: 6 }, createdAt: iso(0.1), hidden: false },
-    { id: id(), memberId: people[0].id, text: '푸시업 3세트 완료. 지호야 오늘 안 했지?ㅋㅋ', photos: [], challengeTag: { title: '푸시업 20회 × 3세트', day: 8 }, createdAt: iso(0.3), hidden: false },
-    { id: id(), memberId: people[3].id, text: '퇴근하고 플랭크 2분! 성인반도 화이팅', photos: [photo(['#B3202A', '#E0565E'], '⏱', '2:00'), photo(['#141414', '#3A3A3A'], '💪', 'PLANK')], challengeTag: null, createdAt: iso(0.8), hidden: false },
-    { id: id(), memberId: me.id, text: '이번 주 턴차기 300회 챌린지 걸었어요. 오른발 기준, 왼 무릎 먼저 끌어올리는 거 잊지 말기!', photos: [], challengeTag: null, createdAt: iso(1.2), hidden: false },
-    { id: id(), memberId: people[4].id, text: '입시 품새 고려 10번 돌렸습니다', photos: [photo(['#2C3F9E', '#141414'], '🥋', '고려 ×10')], challengeTag: null, createdAt: iso(2), hidden: false },
+    rec(people[1], 0.1, { kind: 'challenge', label: '옆차기', amount: 180, unit: 'reps', daily: true }, '다리가 후들후들하지만 내일도 간다 🔥', [photo(['#1F2E7A', '#3D52C4'], '🦵', '옆차기 DAY 6')]),
+    rec(people[0], 0.3, { kind: 'fitness', amount: 40, unit: 'min', intensity: 3 }, '푸시업·스쿼트 서킷'),
+    rec(people[3], 0.4, { kind: 'run', amount: 5.2, unit: 'km', intensity: 2 }, '퇴근하고 한강', [photo(['#B3202A', '#E0565E'], '🏃', '5.2km'), photo(['#141414', '#3A3A3A'], '⏱', '28:40')]),
+    rec(me, 0.6, { kind: 'kick', amount: 30, unit: 'min', intensity: 3 }, '턴차기 오른발 기준, 왼 무릎 먼저!'),
+    rec(people[4], 1.2, { kind: 'poomsae', amount: 60, unit: 'min', intensity: 4 }, '입시 품새 고려 10번', [photo(['#2C3F9E', '#141414'], '🥋', '고려 ×10')]),
+    rec(people[2], 1.5, { kind: 'kyorugi', amount: 45, unit: 'min', intensity: 3 }, '스텝 연습'),
   );
   db.cheers.push({ postId: db.posts[0].id, memberId: people[0].id }, { postId: db.posts[0].id, memberId: me.id }, { postId: db.posts[2].id, memberId: people[1].id });
   db.comments.push({ id: id(), postId: db.posts[0].id, memberId: people[2].id, text: '와 6일째 대박', createdAt: iso(0.05) });

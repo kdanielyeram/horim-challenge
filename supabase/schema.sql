@@ -122,6 +122,11 @@ alter table notices add column if not exists category text not null default '공
 alter table notices add column if not exists pinned boolean not null default false;
 alter table notices drop constraint if exists notices_text_check;
 alter table notices add constraint notices_text_check check (char_length(text) between 1 and 1000);
+-- 운동 기록: 커뮤니티 글 = 기록(운동 기록 또는 챌린지 완료). 챌린지 기록을 취소하면 그 글도 함께 지워진다.
+alter table posts add column if not exists workout jsonb;
+alter table posts add column if not exists work_date date;
+alter table posts add column if not exists entry_id uuid references entries on delete cascade;
+create index if not exists posts_work_date_idx on posts (work_date);
 alter table notices drop constraint if exists notices_category_check;
 alter table notices add constraint notices_category_check check (category in ('공지', '훈련', '이벤트', '정보'));
 alter table notices drop constraint if exists notices_title_check;
@@ -447,6 +452,10 @@ begin
   end if;
   insert into entries (participation_id, member_id, date, amount, memo, late)
   values (p.id, m.id, d, amt, left(coalesce(memo, ''), 80), d < today) returning * into e;
+  -- 커뮤니티에 저절로 올라간다
+  insert into posts (member_id, text, workout, work_date, entry_id)
+  values (m.id, e.memo, jsonb_build_object('kind', 'challenge', 'label', left(coalesce(nullif(c.title, ''), c.exercise), 60),
+    'amount', amt, 'unit', c.unit, 'daily', c.mode = 'daily'), d, e.id);
   return to_jsonb(e);
 end $$;
 
@@ -460,6 +469,28 @@ begin
 end $$;
 
 -- ───────────────────────── 커뮤니티
+create or replace function log_workout(p_kind text, p_amount numeric, p_intensity int default 2, p_memo text default '',
+  p_photos text[] default '{}', p_date date default null) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare m members := _approved(); p posts; ph text; u text; cap numeric; amt numeric := round(p_amount, 1); d date := coalesce(p_date, kst_today());
+begin
+  u := case when p_kind in ('poomsae', 'kyorugi', 'kick', 'fitness', 'etc') then 'min' when p_kind = 'run' then 'km' end;
+  if u is null then raise exception '운동 종류를 골라 주세요'; end if;
+  if amt is null or amt <= 0 then raise exception '숫자를 적어 주세요'; end if;
+  cap := case u when 'min' then 600 else 300 end;
+  if amt > cap then raise exception '한 번에 기록할 수 있는 숫자를 넘었어요 (최대 %)', cap; end if;
+  if d > kst_today() or d < kst_today() - 6 then raise exception '최근 7일까지만 기록할 수 있어요'; end if;
+  if cardinality(coalesce(p_photos, '{}')) > 4 then raise exception '사진은 4장까지 올릴 수 있어요'; end if;
+  foreach ph in array coalesce(p_photos, '{}') loop
+    if split_part(ph, '/', 1) <> m.id::text then raise exception '사진 경로가 올바르지 않아요'; end if;
+  end loop;
+  insert into posts (member_id, text, photos, workout, work_date)
+  values (m.id, left(trim(coalesce(p_memo, '')), 200), coalesce(p_photos, '{}'),
+    jsonb_build_object('kind', p_kind, 'amount', amt, 'unit', u, 'intensity', case when p_intensity between 1 and 4 then p_intensity else 2 end), d)
+  returning * into p;
+  return to_jsonb(p);
+end $$;
+
 create or replace function create_post(p_text text, p_photos text[] default '{}', p_tag jsonb default null) returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _approved(); p posts; ph text;

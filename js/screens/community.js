@@ -1,5 +1,5 @@
-// 커뮤니티: 사진 인증(사진 있는 글) + 수련생 피드(모든 글) · 글쓰기 · 글 상세(댓글) · 사진 모아보기 · 알림
-import { DIVISIONS } from '../core/catalog.js';
+// 커뮤니티: 사진 인증 + 운동 기록 피드(기록하기·챌린지 완료가 저절로 올라옴) · 메모 고치기 · 글 상세(댓글) · 사진 모아보기 · 알림
+import { DIVISIONS, workoutKind, workoutSummary } from '../core/catalog.js';
 import { api } from '../data/api.js';
 import { router } from '../ui/router.js';
 import { sheet, toast, confirm, pop, stagger, overlay } from '../ui/motion.js';
@@ -9,15 +9,23 @@ import { prepare, MAX_PHOTOS } from '../ui/image.js';
 import { cropImage } from '../ui/cropper.js';
 import { relTime } from '../core/dates.js';
 import { state, isCoach } from '../state.js';
-import { bus, changed } from './shared.js';
+import { bus, changed, openRecord } from './shared.js';
 
 const CONSENT_KEY = 'horim:photo-consent-seen';
+
+// 기록 한 줄: [🥋 품새] 40분 · 힘듦  /  [🔥 챌린지] 푸시업 · 오늘 몫 완료
+function workHTML(p) {
+  const w = p.workout;
+  const k = w.kind === 'challenge' ? { icon: '🔥', label: '챌린지' } : workoutKind(w.kind) || { icon: '✨', label: '운동' };
+  return `<div class="work-line"><span class="work-kind">${k.icon} ${k.label}</span><b>${w.kind === 'challenge' ? `${esc(w.label)} · ` : ''}${esc(workoutSummary(w))}</b>${p.late ? '<span class="tiny faint">나중에 기록</span>' : ''}</div>`;
+}
 
 function postHTML(p, { full = false } = {}) {
   const n = p.photos.length;
   return `<article class="post" data-post="${p.id}">
     <div class="post-head">${avatar(p.author.nickname, 38)}<div class="grow"><p class="who">${esc(p.author.nickname)} ${p.author.role === 'coach' ? '<span class="tag navy">사범</span>' : `<span class="tag">${esc(p.author.cls)}</span>`}</p>
       <p class="tiny muted">${relTime(p.createdAt)}</p></div><button class="icon-btn" data-menu aria-label="더보기" style="font-size:18px">⋯</button></div>
+    ${p.workout ? workHTML(p) : ''}
     ${p.challengeTag ? `<div class="ch-tag">🔥 ${esc(p.challengeTag.title)}${p.challengeTag.day ? ` · ${esc(p.challengeTag.day)}일째` : ''}</div>` : ''}
     ${p.text ? `<p class="post-text">${esc(full ? p.text : p.text.length > 240 ? p.text.slice(0, 240) + '…' : p.text)}</p>` : ''}
     ${n ? `<div class="post-photos n${n}">${p.photos.map((u, i) => `<button data-photo="${i}"><img src="${u}" data-pid="${p.id}" data-i="${i}" alt="인증 사진 ${i + 1}" loading="lazy"></button>`).join('')}</div>` : ''}
@@ -77,7 +85,7 @@ function bindPostList(root, getPosts, refresh) {
 function postMenu(p, refresh) {
   const body = document.createElement('div');
   body.innerHTML = `<div class="list">
-    ${p.mine ? '<button class="menu-item plain" data-m="edit">✏️ 글 고치기</button><button class="menu-item plain danger" data-m="del">🗑 지우기</button>' : '<button class="menu-item plain" data-m="report">🚩 신고하기</button>'}
+    ${p.mine ? '<button class="menu-item plain" data-m="edit">✏️ 메모 고치기</button><button class="menu-item plain danger" data-m="del">🗑 지우기</button>' : '<button class="menu-item plain" data-m="report">🚩 신고하기</button>'}
     ${isCoach() && !p.mine ? '<button class="menu-item plain danger" data-m="hide">🙈 사범 권한으로 숨기기</button>' : ''}</div>`;
   const s = sheet({ content: body });
   on(body, '[data-m]', 'click', async (e, b) => {
@@ -122,20 +130,20 @@ export function registerCommunity() {
       el.innerHTML = `${header({ title: '커뮤니티', right: '<button class="icon-btn" data-act="notifs" aria-label="알림">🔔</button>' })}
         <div class="section-title" style="margin-top:4px"><h2>사진 인증</h2><button class="link" data-act="grid">전체 보기 ›</button></div>
         <div class="proof-strip"></div>
-        <div class="section-title"><h2>수련생 피드</h2></div>
+        <div class="section-title"><h2>운동 기록</h2><span class="small muted">기록하면 저절로 올라와요</span></div>
         <div class="chips scroll">${['all', ...DIVISIONS, 'coach'].map(f => `<button class="chip ${f === 'all' ? 'on' : ''}" data-f="${f}">${f === 'all' ? '전체' : f === 'coach' ? '지도진' : f}</button>`).join('')}</div>
         <button class="new-pill hidden" data-act="fresh">새 소식이 있어요 ↑</button>
         <div class="feed"></div><div class="feed-more small muted" style="text-align:center;padding:16px"></div>
-        <button class="fab" data-act="write" aria-label="글쓰기">✎</button>`;
+        <button class="fab fab-wide" data-act="write" aria-label="기록하기">＋ 기록</button>`;
       const $ = s => el.querySelector(s);
       const paintProofs = () => {
         $('.proof-strip').innerHTML = proofs.length ? proofs.map(p => `<button class="proof press" data-proof="${p.id}"><img src="${p.photos[0]}" data-pid="${p.id}" data-i="0" alt="" loading="lazy">
           <span class="cap">${avatar(p.author.nickname, 20)}${esc(p.author.nickname)}</span></button>`).join('')
-          : '<div class="card flat" style="width:100%"><p class="small muted">아직 사진 인증이 없어요. 첫 인증을 올려 보세요 📸</p></div>';
+          : '<div class="card flat" style="width:100%"><p class="small muted">기록할 때 사진을 붙이면 여기에 모여요 📸</p></div>';
         stagger($('.proof-strip').children, { y: 0, step: 40 });
       };
       const paintFeed = (append = []) => {
-        if (!append.length) $('.feed').innerHTML = posts.length ? posts.map(p => postHTML(p)).join('') : emptyState('아직 글이 없어요', '오늘 한 운동을 한 줄로 남겨 보세요');
+        if (!append.length) $('.feed').innerHTML = posts.length ? posts.map(p => postHTML(p)).join('') : emptyState('아직 기록이 없어요', '오른쪽 아래 ＋ 기록으로 오늘 운동을 남겨 보세요');
         else $('.feed').insertAdjacentHTML('beforeend', append.map(p => postHTML(p)).join(''));
         stagger(append.length ? [...$('.feed').children].slice(-append.length) : $('.feed').children);
         $('.feed-more').textContent = end ? (posts.length > 5 ? '여기까지예요' : '') : '';
@@ -171,7 +179,7 @@ export function registerCommunity() {
       on(el, '[data-f]', 'click', (e, b) => { filter = b.dataset.f; el.querySelectorAll('[data-f]').forEach(c => c.classList.toggle('on', c === b)); refresh(); });
       on(el, '[data-act]', 'click', (e, b) => {
         const a = b.dataset.act;
-        if (a === 'write') router.go('compose', {});
+        if (a === 'write') openRecord();
         if (a === 'grid') router.go('photos');
         if (a === 'notifs') router.go('notifs');
         if (a === 'fresh') { el.scrollTo({ top: 0, behavior: 'smooth' }); refresh(); }
@@ -190,7 +198,7 @@ export function registerCommunity() {
       const editId = params.editId || null;
       const key = editId ? `compose-edit-${editId}` : 'compose';
       const files = [];   // { file(원본), crop(맞춘 상태), blob(올릴 사진), url(미리보기) }
-      el.innerHTML = `${header({ title: editId ? '글 고치기' : '글쓰기', back: true, right: '<button class="btn primary small" data-act="post">올리기</button>' })}
+      el.innerHTML = `${header({ title: editId ? '메모 고치기' : '글쓰기', back: true, right: '<button class="btn primary small" data-act="post">올리기</button>' })}
         <form onsubmit="return false">
           ${params.tag ? `<div class="ch-tag" style="margin:0 0 10px">🔥 ${esc(params.tag.title)}${params.tag.day ? ` · ${esc(params.tag.day)}일째` : ''}</div>` : ''}
           <textarea class="input" name="text" maxlength="1000" placeholder="오늘 운동 어땠어요? 한 줄이어도 좋아요" style="min-height:140px"></textarea>

@@ -128,3 +128,26 @@ export function describe(c) {
 export function categoryOf(id) {
   return CATALOG.find(c => c.id === id);
 }
+
+// ── 운동 기록(기록하기 팝업). 기록은 커뮤니티에 저절로 올라간다.
+export const WORKOUT_KINDS = [
+  { key: 'poomsae', icon: '🥋', label: '품새', unit: 'min' },
+  { key: 'kyorugi', icon: '🥊', label: '겨루기', unit: 'min' },
+  { key: 'kick', icon: '🦵', label: '발차기', unit: 'min' },
+  { key: 'fitness', icon: '💪', label: '체력', unit: 'min' },
+  { key: 'run', icon: '🏃', label: '러닝', unit: 'km' },
+  { key: 'etc', icon: '✨', label: '기타 운동', unit: 'min' },
+];
+export const INTENSITY = ['가벼움', '적당', '힘듦', '한계'];   // 1~4
+export const WORKOUT_MAX = { min: 600, km: 300 };
+export const workoutKind = key => WORKOUT_KINDS.find(k => k.key === key) || null;
+const num = n => (Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10));
+// 피드 한 줄: "40분 · 힘듦" / "5.5km · 적당" / 챌린지 "푸시업 · 30회"
+export function workoutSummary(w) {
+  if (!w) return '';
+  if (w.kind === 'challenge') {
+    const u = { reps: '회', sec: '초', km: 'km', kg: 'kg' }[w.unit];
+    return w.daily ? '오늘 몫 완료' : u ? `${num(w.amount)}${u}` : '완료';
+  }
+  return `${num(w.amount)}${w.unit === 'km' ? 'km' : '분'} · ${INTENSITY[(w.intensity || 2) - 1]}`;
+}
