@@ -518,3 +518,21 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 /* 기록하기: 세는 방식 고르기(횟수 · 시간 · 거리) */
 .rec-units { justify-content: center; margin: 4px 0 0; }
 .rec-units .chip { min-width: 64px; justify-content: center; }
+/* 기록하기: 종목별 입력줄(고른 순서대로) */
+.rp-guide { text-align: center; margin: 6px 0 8px; }
+.rec-part { background: var(--surface-2); border-radius: 14px; padding: 10px 12px; margin-bottom: 8px; }
+.rp-head { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.rp-head b { font-size: 15px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rp-n { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--accent); color: #fff; font-size: 12px; font-weight: 800; display: grid; place-items: center; }
+.rp-units { display: flex; gap: 4px; flex: none; }
+.rp-units .chip { height: 30px; padding: 0 10px; font-size: 12px; }
+.rp-in { display: flex; align-items: center; gap: 4px; margin-top: 8px; flex-wrap: wrap; }
+.rp-in span { font-size: 13px; font-weight: 700; color: var(--text-2); }
+.rp-in .rp-x { margin: 0 2px 0 4px; color: var(--text-3, var(--text-2)); }
+.rp-i { width: 52px; height: 40px; border: 0; border-radius: 10px; background: var(--surface); text-align: center; font-size: 18px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; box-shadow: inset 0 0 0 1px var(--line, rgba(0,0,0,.08)); }
+.rp-i.w { width: 64px; }
+.rp-i:focus { outline: none; box-shadow: inset 0 0 0 2px var(--accent); }
+.work-parts { list-style: none; margin: 6px 0 0; padding: 8px 12px; border-radius: 12px; background: var(--surface-2); }
+.work-parts li { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; padding: 3px 0; }
+.work-parts li span { color: var(--text-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.work-parts li b { flex: none; font-variant-numeric: tabular-nums; }

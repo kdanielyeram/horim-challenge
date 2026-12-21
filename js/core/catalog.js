@@ -193,10 +193,61 @@ const num = n => (Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 
 // 피드 한 줄: "40분 30초 · 강도 7" / "5.5km · 강도 4" / 챌린지 "오늘 몫 완료"
 // 기록하기의 세부 종목 = 챌린지 종목 목록과 같은 것
 const KIND_GROUPS = { poomsae: ['poomsae-geup', 'poomsae-dan'], kick: ['kicks', 'spin'], kyorugi: ['kyorugi'], fitness: ['upper', 'lower', 'core', 'full', 'hold', 'rope', 'g-lower', 'g-push', 'g-pull'], etc: ['flex', 'wod', 'machine', 'shuttle'], run: ['run'] };
-export const MAX_ITEMS = 8;
+export const MAX_ITEMS = 5;
 export function itemsFor(kind) {
   const ids = KIND_GROUPS[kind] || [];
   return CATALOG.flatMap(c => c.groups).filter(g => ids.includes(g.id)).map(g => ({ label: g.label, items: g.items }));
+}
+// ── 종목별 기록(세부 종목을 고르면 고른 순서대로 한 줄씩): { name, unit, amount, sets, weight }
+// reps = 횟수 × 세트, sec = 시간(초) × 세트, kg = 무게 · 횟수 × 세트, km = 거리
+export const PART_UNITS = ['reps', 'sec', 'kg', 'km'];
+export const PART_MAX = { reps: 10000, sec: 36000, km: 300, kg: 1000, sets: 100 };
+const isGym = item => ['g-lower', 'g-push', 'g-pull'].includes(groupOfItem(item)?.id);
+export function partUnits(item, myUnit) {
+  const own = myUnit ? [myUnit, ...(myUnit === 'kg' ? ['reps'] : [])] : isGym(item) ? ['kg', 'reps'] : unitsOf(item).map(u => (u === 'done' ? 'sec' : u));
+  const out = [...new Set(own)].filter(u => PART_UNITS.includes(u));
+  return out.length ? out : ['reps', 'sec'];
+}
+const r1 = n => Math.round(n * 10) / 10;
+// 적은 값을 정리하고 틀리면 그 종목 이름을 넣어 알려 준다 (supabase/schema.sql log_workout 과 같은 규칙)
+export function normParts(parts) {
+  if (!Array.isArray(parts) || !parts.length) return [];
+  if (parts.length > MAX_ITEMS) throw new Error(`세부 종목은 ${MAX_ITEMS}개까지 고를 수 있어요`);
+  return parts.map(p => {
+    const name = String(p?.name || '').trim().slice(0, 30);
+    if (!name) throw new Error('종목 이름이 비어 있어요');
+    const unit = PART_UNITS.includes(p.unit) ? p.unit : null;
+    if (!unit) throw new Error(`${name}: 세는 방식을 골라 주세요`);
+    const amount = unit === 'km' ? r1(Number(p.amount)) : Math.round(Number(p.amount));
+    if (!(amount > 0)) throw new Error(`${name}: ${{ reps: '몇 회 했는지', kg: '몇 회 했는지', sec: '몇 분 몇 초 했는지', km: '몇 km 했는지' }[unit]} 적어 주세요`);
+    if (amount > (unit === 'kg' ? PART_MAX.reps : PART_MAX[unit])) throw new Error(`${name}: 숫자가 너무 커요`);
+    const out = { name, unit, amount };
+    if (unit !== 'km') {
+      const sets = p.sets === '' || p.sets == null ? 1 : Math.round(Number(p.sets));
+      if (!(sets >= 1 && sets <= PART_MAX.sets)) throw new Error(`${name}: 세트는 1~${PART_MAX.sets}로 적어 주세요`);
+      out.sets = sets;
+    }
+    if (unit === 'kg') {
+      const weight = r1(Number(p.weight));
+      if (!(weight > 0 && weight <= PART_MAX.kg)) throw new Error(`${name}: 무게(kg)를 적어 주세요`);
+      out.weight = weight;
+    }
+    return out;
+  });
+}
+// 종목별 기록을 하나로 합친 대표 숫자(첫 종목의 방식으로 같은 방식끼리 더한다). 무게 운동은 횟수로 센다.
+export function partsTotal(parts) {
+  const base = u => (u === 'kg' ? 'reps' : u);
+  const unit = base(parts[0].unit);
+  const amount = parts.filter(p => base(p.unit) === unit).reduce((t, p) => t + p.amount * (p.sets || 1), 0);
+  return { unit, amount: unit === 'km' ? r1(amount) : amount };
+}
+export function partText(p) {
+  const x = p.sets > 1 ? ` × ${p.sets}세트` : '';
+  if (p.unit === 'km') return `${num(p.amount)}km`;
+  if (p.unit === 'sec') return `${clock(p.amount)}${x}`;
+  if (p.unit === 'kg') return `${num(p.weight)}kg ${p.amount}회${x}`;
+  return `${p.amount}회${x}`;
 }
 export function workoutSummary(w) {
   if (!w) return '';
@@ -204,5 +255,6 @@ export function workoutSummary(w) {
     const u = { reps: '회', sec: '초', km: 'km', kg: 'kg' }[w.unit];
     return w.daily ? '오늘 몫 완료' : u ? `${num(w.amount)}${u}` : '완료';
   }
+  if (w.parts?.length) return `${w.parts.map(p => `${p.name} ${partText(p)}`).join(' · ')} · 강도 ${w.intensity || INTENSITY_MID}`;
   return `${w.items?.length ? `${w.items.join(' · ')} · ` : ''}${w.unit === 'km' ? `${num(w.amount)}km` : w.unit === 'reps' ? `${num(w.amount)}회` : clock(w.amount)} · 강도 ${w.intensity || INTENSITY_MID}`;
 }

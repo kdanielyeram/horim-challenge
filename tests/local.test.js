@@ -572,3 +572,12 @@ test('demo: a partner hears when I record (once a day), switches turn kinds off,
   assert.equal(kidN.filter(n => n.kind === 'invite').length, 1);    // 끄기 전에 온 것만(두 번째 초대는 안 옴)
   assert.equal(kidN.filter(n => n.kind === 'partner').length, 1);   // 관장님 기록은 민준에게 간다
 });
+
+test('demo: a record with several exercises keeps each line in the order picked', async () => {
+  const { api } = await setup();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  const p = await api.workouts.log({ kind: 'fitness', amount: 1, parts: [{ name: '딥스', unit: 'reps', amount: 12, sets: 4 }, { name: '플랭크', unit: 'sec', amount: 60, sets: 3 }] });
+  assert.deepEqual(p.workout.parts.map(x => x.name), ['딥스', '플랭크']);
+  assert.deepEqual([p.workout.unit, p.workout.amount], ['reps', 48]);
+  await assert.rejects(api.workouts.log({ kind: 'fitness', amount: 1, parts: [{ name: '딥스', unit: 'reps', amount: 0 }] }), /딥스: 몇 회/);
+});

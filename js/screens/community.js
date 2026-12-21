@@ -1,5 +1,5 @@
 // 커뮤니티: 사진 인증 + 운동 기록 피드(기록하기·챌린지 완료가 저절로 올라옴) · 메모 고치기 · 글 상세(댓글) · 사진 모아보기 · 알림
-import { DIVISIONS, workoutKind, workoutSummary } from '../core/catalog.js';
+import { DIVISIONS, workoutKind, workoutSummary, partText } from '../core/catalog.js';
 import { api } from '../data/api.js';
 import { router } from '../ui/router.js';
 import { sheet, toast, confirm, pop, stagger, overlay, burst, reduced } from '../ui/motion.js';
@@ -19,6 +19,10 @@ const CONSENT_KEY = 'horim:photo-consent-seen';
 function workHTML(p) {
   const w = p.workout;
   const k = w.kind === 'challenge' ? { icon: '🔥', label: '챌린지' } : workoutKind(w.kind) || { icon: '✨', label: '운동' };
+  if (w.parts?.length) {   // 종목별 기록: 한 줄에 한 종목씩
+    return `<div class="work-line"><span class="work-kind">${k.icon} ${k.label}</span><b>강도 ${w.intensity || 5}</b>${p.late ? '<span class="tiny faint">나중에 기록</span>' : ''}</div>
+      <ul class="work-parts">${w.parts.map(x => `<li><span>${esc(x.name)}</span><b>${esc(partText(x))}</b></li>`).join('')}</ul>`;
+  }
   return `<div class="work-line"><span class="work-kind">${k.icon} ${k.label}</span><b>${w.kind === 'challenge' ? `${esc(w.label)} · ` : ''}${esc(workoutSummary(w))}</b>${p.late ? '<span class="tiny faint">나중에 기록</span>' : ''}</div>`;
 }
 

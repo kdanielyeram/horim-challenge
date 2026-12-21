@@ -4,7 +4,7 @@ import { router } from '../ui/router.js';
 import { sheet, stamp, toast, spring, shake, busy, drawCheck } from '../ui/motion.js';
 import { esc, on, avatar } from '../ui/dom.js';
 import { todayKST, addDays, backfillChoices, canRecordOn, labelOf, recordDate } from '../core/dates.js';
-import { describe, goalText, dailyAmount, fmtAmount, categoryOf, WORKOUT_KINDS, workoutKind, intensityColor, INTENSITY_MAX, INTENSITY_MID, itemsFor, MAX_ITEMS, recordUnits } from '../core/catalog.js';
+import { describe, goalText, dailyAmount, fmtAmount, categoryOf, WORKOUT_KINDS, workoutKind, intensityColor, INTENSITY_MAX, INTENSITY_MID, itemsFor, MAX_ITEMS, recordUnits, partUnits, normParts, partsTotal } from '../core/catalog.js';
 import { prepare, readable, MAX_PHOTOS } from '../ui/image.js';
 import { cropImage } from '../ui/cropper.js';
 import { createMyExercises } from '../core/myex.js';
@@ -16,7 +16,7 @@ const myRec = createMyExercises(localStorage);
 const myListFor = kind => [...myRec.list(`rec:${kind}`), ...(MY_FROM_CHALLENGE[kind] || []).flatMap(c => myRec.list(c))];
 const myItemsFor = kind => [...new Set(myListFor(kind).map(x => x.name))];
 const myUnitsFor = kind => Object.fromEntries(myListFor(kind).map(x => [x.name, x.unit]));
-const UNIT_WORD = { reps: '횟수', sec: '시간', km: '거리' };
+const UNIT_WORD = { reps: '횟수', sec: '시간', km: '거리', kg: '무게' };
 import { completedDates, progressOf, isDayComplete } from '../core/scoring.js';
 import { state } from '../state.js';
 
@@ -77,7 +77,8 @@ export async function openRecord({ partId = null, date = null } = {}) {
   let secs = '';
   let level = INTENSITY_MID;
   let picked = [];   // 세부 종목(챌린지 종목 목록과 같음), 여러 개
-  let unit = null;   // 세는 방식. null = 마지막에 고른 세부 종목에 맞춘다
+  let unit = null;   // 세부 종목 없이 적을 때의 세는 방식. null = 그 종류의 기본
+  let pv = {};   // 종목별로 적은 값 { 이름: { unit, reps, sets, weight, mins, secs, km } }
   let memo = '';
   const photos = [];   // { file, crop, blob, url }
 
@@ -92,20 +93,42 @@ export async function openRecord({ partId = null, date = null } = {}) {
     amount = saved.amount || ''; mins = saved.mins || ''; secs = saved.secs || '';
     level = Number(saved.level) || INTENSITY_MID; picked = Array.isArray(saved.picked) ? saved.picked : []; memo = saved.memo || '';
     unit = saved.unit || null;
+    pv = saved.pv && typeof saved.pv === 'object' ? saved.pv : {};
   }
-  const unitsNow = () => recordUnits(kind, picked, myUnitsFor(kind));
+  const unitsNow = () => recordUnits(kind);
   const curUnit = () => { const us = unitsNow(); return us.includes(unit) ? unit : us[0]; };
   let finished = false, touched = false;
   const hasContent = () => !!(String(amount).trim() || String(mins).trim() || String(secs).trim() || memo.trim() || picked.length || photos.length);
   const persist = () => {
     if (finished) return;
-    if (hasContent()) draft.set(RKEY, { kind, curPart, curDate, amount, mins, secs, level, picked, unit, memo, at: Date.now() });
+    if (hasContent()) draft.set(RKEY, { kind, curPart, curDate, amount, mins, secs, level, picked, unit, pv, memo, at: Date.now() });
     else if (touched) draft.clear(RKEY);   // 다 지웠으면 보관도 지운다(손대기 전엔 남의 보관을 건드리지 않는다)
   };
   const savePhotos = () => { if (!finished) draft.putFiles(RKEY, photos.map(({ file, crop, blob }) => ({ file, crop, blob }))); };
 
+  // 세부 종목을 고르면: 고른 순서대로 종목마다 한 줄씩, 그 종목에 맞는 칸(횟수×세트 · 시간×세트 · 무게·횟수×세트 · 거리)
+  const partRow = (name, i, myU) => {
+    const us = partUnits(name, myU[name]);
+    const v = pv[name] ||= {};
+    if (!us.includes(v.unit)) v.unit = us[0];
+    const inp = (f, ph, mode = 'numeric') => `<input class="rp-i${mode === 'decimal' ? ' w' : ''}" data-pn="${esc(name)}" data-pf="${f}" type="number" inputmode="${mode}" min="0" placeholder="${ph}" value="${esc(v[f] ?? '')}" aria-label="${esc(name)} ${ph}">`;
+    const sets = `<span class="rp-x">×</span>${inp('sets', '1')}<span>세트</span>`;
+    const fields = v.unit === 'reps' ? `${inp('reps', '0')}<span>회</span>${sets}`
+      : v.unit === 'kg' ? `${inp('weight', '0', 'decimal')}<span>kg</span>${inp('reps', '0')}<span>회</span>${sets}`
+      : v.unit === 'sec' ? `${inp('mins', '0')}<span>분</span>${inp('secs', '00')}<span>초</span>${sets}`
+      : `${inp('km', '0', 'decimal')}<span>km</span>`;
+    return `<div class="rec-part" data-row="${esc(name)}"><div class="rp-head"><span class="rp-n">${i + 1}</span><b>${esc(name)}</b>
+      ${us.length > 1 ? `<div class="rp-units">${us.map(u => `<button class="chip ${u === v.unit ? 'on' : ''}" data-pu="${u}" data-pn="${esc(name)}">${UNIT_WORD[u]}</button>`).join('')}</div>` : ''}</div>
+      <div class="rp-in">${fields}</div></div>`;
+  };
+  const partsOf = () => picked.map(name => {
+    const v = pv[name] || {};
+    const amount = v.unit === 'sec' ? (Number(v.mins) || 0) * 60 + (Number(v.secs) || 0) : v.unit === 'km' ? v.km : v.reps;
+    return { name, unit: v.unit, amount, sets: v.sets, weight: v.weight };
+  });
   // 세는 방식에 맞는 입력칸. 방식이 둘 이상이면 위에 고르는 칩을 둔다.
   const amountHtml = () => {
+    if (picked.length) { const myU = myUnitsFor(kind); return `<p class="tiny faint rp-guide">고른 순서대로 종목마다 적어 주세요</p>${picked.map((n, i) => partRow(n, i, myU)).join('')}`; }
     const us = unitsNow(), u = curUnit();
     const pick = us.length > 1 ? `<div class="chips rec-units" role="radiogroup" aria-label="세는 방식">${us.map(x => `<button class="chip ${x === u ? 'on' : ''}" role="radio" aria-checked="${x === u}" data-unit="${x}">${UNIT_WORD[x]}</button>`).join('')}</div>` : '';
     return pick + (u === 'reps'
@@ -141,7 +164,7 @@ export async function openRecord({ partId = null, date = null } = {}) {
                <div class="quick">${(x.ch.unit === 'km' ? [1, 3, 5] : x.ch.unit === 'sec' ? [30, 60, 120] : [10, 30, 50, 100]).map(n => `<button data-add="${n}">+${n}</button>`).join('')}</div>`}
           </div>` : ''}`
       : `
-        <div class="rec-items" data-nodrag><p class="tiny faint">세부 종목 · 여러 개 고를 수 있어요 (선택)</p>${[...itemsFor(kind), { label: '내가 추가한 운동', items: myItemsFor(kind), mine: true }].map(g => `<p class="grp">${esc(g.label)}</p>
+        <div class="rec-items" data-nodrag><p class="tiny faint">세부 종목 · ${MAX_ITEMS}개까지 (선택) · 고르면 종목마다 따로 적어요</p>${[...itemsFor(kind), { label: '내가 추가한 운동', items: myItemsFor(kind), mine: true }].map(g => `<p class="grp">${esc(g.label)}</p>
           <div class="chips">${g.items.map(it => { const c = `<button class="chip ${picked.includes(it) ? 'on' : ''}" data-item="${esc(it)}">${esc(it)}</button>`; return g.mine ? `<span class="my-chip">${c}<button class="my-del" data-delrec="${esc(it)}" aria-label="${esc(it)} 지우기">✕</button></span>` : c; }).join('')}${g.mine ? '<button class="chip add-chip" data-act="rec-add">＋ 추가</button>' : ''}</div>`).join('')}
           <div class="rec-new hidden row" style="gap:8px;margin-top:8px"><input class="input grow" name="recNew" maxlength="20" placeholder="목록에 없는 운동 이름"><button class="btn primary" data-act="rec-new-save" style="flex:none;padding:0 16px">추가</button></div></div>
         <div class="rec-amt-box">${amountHtml()}</div>
@@ -179,7 +202,7 @@ export async function openRecord({ partId = null, date = null } = {}) {
     paint();
   });
   on(body, '[data-date]', 'click', (e, b) => { keep(); curDate = b.dataset.date; paint(); });
-  on(body, '[data-kind]', 'click', (e, b) => { keep(); if (b.dataset.kind !== kind) { amount = ''; picked = []; unit = null; } kind = b.dataset.kind; paint(); });
+  on(body, '[data-kind]', 'click', (e, b) => { keep(); if (b.dataset.kind !== kind) { amount = ''; picked = []; unit = null; pv = {}; } kind = b.dataset.kind; paint(); });
   on(body, '[data-act=rec-add]', 'click', () => { const r = body.querySelector('.rec-new'); r.classList.remove('hidden'); r.querySelector('input').focus(); });
   on(body, '[data-act=rec-new-save]', 'click', (e, b) => {
     const inp = body.querySelector('[name=recNew]');
@@ -188,7 +211,7 @@ export async function openRecord({ partId = null, date = null } = {}) {
       if (itemsFor(kind).some(g => g.items.includes(name)) || myItemsFor(kind).includes(name)) throw new Error('이미 목록에 있는 운동이에요');
       myRec.add(`rec:${kind}`, name, curUnit());   // 지금 고른 세는 방식으로 기억한다
     } catch (err) { shake(b); toast(err.message); return; }
-    if (picked.length < MAX_ITEMS) { picked.push(name); unit = null; }   // 추가하자마자 골라 둔다
+    if (picked.length < MAX_ITEMS) picked.push(name);   // 추가하자마자 골라 둔다
     keep(); paint(); toast(`'${name}' 추가했어요`);
   });
   on(body, '[data-delrec]', 'click', (e, b) => {
@@ -199,13 +222,11 @@ export async function openRecord({ partId = null, date = null } = {}) {
   });
   on(body, '[data-item]', 'click', (e, b) => {
     const it = b.dataset.item;
-    const before = curUnit(), beforeList = unitsNow().join();
     if (picked.includes(it)) picked = picked.filter(x => x !== it);
     else if (picked.length >= MAX_ITEMS) { shake(b); toast(`세부 종목은 ${MAX_ITEMS}개까지 고를 수 있어요`); return; }
     else picked.push(it);
     b.classList.toggle('on', picked.includes(it));   // 다시 그리지 않고 그 자리에서만 바꾼다(스크롤 유지)
-    unit = null;   // 고른 종목에 맞는 입력칸으로(윗몸일으키기 → 횟수, 플랭크 → 시간)
-    if (curUnit() !== before || unitsNow().join() !== beforeList) { keep(); if (before !== 'sec' && curUnit() !== 'sec') amount = ''; paintAmount(); }
+    keep(); paintAmount();   // 고른 순서대로 종목별 입력줄을 다시 그린다
   });
   // 분·초: +버튼은 더하고, 60초를 넘으면 분으로 올린다
   const setClock = total => {
@@ -218,6 +239,14 @@ export async function openRecord({ partId = null, date = null } = {}) {
   on(body, '[data-addmin]', 'click', (e, b) => setClock(clockNow() + Number(b.dataset.addmin) * 60));
   on(body, '[data-addsec]', 'click', (e, b) => setClock(clockNow() + Number(b.dataset.addsec)));
   body.addEventListener('change', e => { if (e.target.name === 'secs' && Number(e.target.value) > 59) setClock(clockNow()); });
+  on(body, '[data-pu]', 'click', (e, b) => { const v = pv[b.dataset.pn] ||= {}; if (v.unit !== b.dataset.pu) { v.unit = b.dataset.pu; paintAmount(); } });
+  body.addEventListener('input', e => { const t = e.target; if (t.dataset?.pf) (pv[t.dataset.pn] ||= {})[t.dataset.pf] = t.value; });
+  body.addEventListener('change', e => {   // 60초가 넘으면 분으로 올린다
+    const t = e.target;
+    if (t.dataset?.pf !== 'secs' || !(Number(t.value) > 59)) return;
+    const v = pv[t.dataset.pn], total = (Number(v.mins) || 0) * 60 + Number(t.value);
+    v.mins = String(Math.floor(total / 60)); v.secs = String(total % 60 || ''); paintAmount();
+  });
   on(body, '[data-unit]', 'click', (e, b) => { keep(); const before = curUnit(); unit = b.dataset.unit; if (before !== 'sec' && unit !== 'sec' && before !== unit) amount = ''; paintAmount(); });
   on(body, '[data-part]', 'click', (e, b) => { keep(); curPart = b.dataset.part; amount = ''; paint(); });
   on(body, '[data-level]', 'click', (e, b) => { keep(); level = Number(b.dataset.level); paint(); });
@@ -260,6 +289,20 @@ export async function openRecord({ partId = null, date = null } = {}) {
         const x = all.find(a => a.part.id === curPart);
         await api.entries.add({ partId: curPart, date: day, amount: x.ch.mode === 'daily' ? dailyAmount(x.ch) : Number(amount), memo });
       } else {
+        if (picked.length) {   // 종목별 기록
+          let parts;
+          try { parts = normParts(partsOf()); } catch (er) {
+            busy(btn, false);
+            const row = [...body.querySelectorAll('[data-row]')].find(r => er.message.startsWith(`${r.dataset.row}:`));
+            shake(row || btn); row?.scrollIntoView({ block: 'center', behavior: 'smooth' }); toast(er.message); return;
+          }
+          const t = partsTotal(parts);
+          await api.workouts.log({ kind, unit: t.unit, amount: t.amount, parts, items: picked, intensity: level, memo, photos: photos.map(p => p.blob), date: day });
+          localStorage.setItem(LAST_KIND, kind);
+          finished = true; draft.clear(RKEY); drawCheck(btn, '기록했어요'); changed();
+          setTimeout(() => { s.close(); toast('커뮤니티에 올라갔어요'); }, 750);
+          return;
+        }
         const u = curUnit();
         const value = u === 'sec' ? clockNow() : Number(amount);
         if (!(value > 0)) { busy(btn, false); shake(body.querySelector('.rec-amount')); toast({ km: '몇 km 했는지 적어 주세요', reps: '몇 회 했는지 적어 주세요' }[u] || '몇 분 몇 초 했는지 적어 주세요'); return; }

@@ -9,7 +9,7 @@ async function dataUrl(blob) {
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return `data:image/jpeg;base64,${btoa(bin)}`;
 }
-import { GRADES, divisionOf, beltsFor, NOTICE_KINDS, feedMatch, workoutKind, WORKOUT_MAX , REC_UNITS } from '../core/catalog.js';
+import { GRADES, divisionOf, beltsFor, NOTICE_KINDS, feedMatch, workoutKind, WORKOUT_MAX , REC_UNITS, normParts, partsTotal } from '../core/catalog.js';
 import { isDayComplete, activeDatesByMember, streakOf } from '../core/scoring.js';
 import { dailyAmount, MAX_ENTRY } from '../core/catalog.js';
 
@@ -331,15 +331,17 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
     },
 
     workouts: {
-      async log({ kind, unit = null, amount, intensity = 5, memo = '', photos = [], date = null, items = [] }) {
+      async log({ kind, unit = null, amount, intensity = 5, memo = '', photos = [], date = null, items = [], parts = null }) {
         const db = load();
         const me = needApproved(db);
         const k = workoutKind(kind);
         if (!k) fail('운동 종류를 골라 주세요');
-        const u = REC_UNITS[k.key].includes(unit) ? unit : k.unit;   // 세부 종목에 맞춘 세는 방식(없거나 안 맞으면 종류 기본)
-        const n = u === 'km' ? Math.round(Number(amount) * 10) / 10 : Math.round(Number(amount));
+        const ps = normParts(parts);   // 종목별 기록(고른 순서대로, 최대 5개)
+        let u = REC_UNITS[k.key].includes(unit) ? unit : k.unit;   // 세부 종목에 맞춘 세는 방식(없거나 안 맞으면 종류 기본)
+        let n = u === 'km' ? Math.round(Number(amount) * 10) / 10 : Math.round(Number(amount));
+        if (ps.length) ({ unit: u, amount: n } = partsTotal(ps));
         if (!(n > 0)) fail('숫자를 적어 주세요');
-        if (n > WORKOUT_MAX[u]) fail(`한 번에 기록할 수 있는 숫자를 넘었어요 (최대 ${WORKOUT_MAX[u]})`);
+        if (!ps.length && n > WORKOUT_MAX[u]) fail(`한 번에 기록할 수 있는 숫자를 넘었어요 (최대 ${WORKOUT_MAX[u]})`);
         const d = date || todayKST(now());
         if (!canRecordOn(d, now())) fail('최근 7일까지만 기록할 수 있어요');
         if (photos.length > 4) fail('사진은 4장까지 올릴 수 있어요');
@@ -352,7 +354,8 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         const lv = Number.isInteger(Number(intensity)) && intensity >= 1 && intensity <= 10 ? Number(intensity) : 5;
         const p = { id: uid(), memberId: me.id, text: String(memo).trim().slice(0, 200), photos: paths, challengeTag: null, hidden: false, createdAt: iso(), workDate: d,
           workout: { kind: k.key, amount: n, unit: u, intensity: lv } };
-        const its = [...new Set((items || []).map(x => String(x).trim().slice(0, 30)).filter(Boolean))].slice(0, 8);
+        const its = ps.length ? ps.map(x => x.name) : [...new Set((items || []).map(x => String(x).trim().slice(0, 30)).filter(Boolean))].slice(0, 8);
+        if (ps.length) p.workout.parts = ps;
         if (its.length) p.workout.items = its;
         db.posts.push(p);
         save(db);

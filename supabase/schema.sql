@@ -535,10 +535,13 @@ end $$;
 -- ───────────────────────── 커뮤니티
 drop function if exists log_workout(text, numeric, int, text, text[], date);   -- 예전 모양(세부 종목 없음)
 drop function if exists log_workout(text, numeric, int, text, text[], date, text[]);   -- 예전 모양(세는 방식 고정)
+drop function if exists log_workout(text, numeric, int, text, text[], date, text[], text);   -- 예전 모양(종목별 기록 없음)
 create or replace function log_workout(p_kind text, p_amount numeric, p_intensity int default 5, p_memo text default '',
-  p_photos text[] default '{}', p_date date default null, p_items text[] default '{}', p_unit text default null) returns jsonb
+  p_photos text[] default '{}', p_date date default null, p_items text[] default '{}', p_unit text default null,
+  p_parts jsonb default null) returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _approved(); p posts; ph text; u text; cap numeric; amt numeric; d date := coalesce(p_date, kst_today()); w jsonb; its text[];
+  pj jsonb; pts jsonb := '[]'; pn text; pu text; pa numeric; ps int; pw numeric; base text;
 begin
   -- 시간은 초(분·초로 입력), 러닝은 km(소수 한 자리), 발차기는 횟수
   u := case when p_kind in ('poomsae', 'kyorugi', 'fitness', 'etc') then 'sec' when p_kind = 'kick' then 'reps' when p_kind = 'run' then 'km' end;
@@ -548,20 +551,54 @@ begin
       when 'kick' then array['reps','sec'] when 'fitness' then array['reps','sec','km'] when 'run' then array['km','sec']
       else array['sec','reps','km'] end) then u := p_unit; end if;
   amt := case u when 'km' then round(p_amount, 1) else round(p_amount) end;
+  -- 종목별 기록(최대 5개, 고른 순서대로): 횟수×세트 · 시간×세트 · 무게·횟수×세트 · 거리. 대표 숫자는 첫 종목 방식끼리 더한 값.
+  if p_parts is not null and jsonb_typeof(p_parts) = 'array' and jsonb_array_length(p_parts) > 0 then
+    if jsonb_array_length(p_parts) > 5 then raise exception '세부 종목은 5개까지 고를 수 있어요'; end if;
+    for pj in select value from jsonb_array_elements(p_parts) loop
+      pn := left(trim(coalesce(pj->>'name', '')), 30);
+      if pn = '' then raise exception '종목 이름이 비어 있어요'; end if;
+      pu := pj->>'unit';
+      if pu is null or pu not in ('reps', 'sec', 'kg', 'km') then raise exception '%: 세는 방식을 골라 주세요', pn; end if;
+      begin pa := (pj->>'amount')::numeric; exception when others then pa := null; end;
+      pa := case pu when 'km' then round(pa, 1) else round(pa) end;
+      if pa is null or pa <= 0 then raise exception '%: 숫자를 적어 주세요', pn; end if;
+      if pa > (case pu when 'sec' then 36000 when 'km' then 300 else 10000 end) then raise exception '%: 숫자가 너무 커요', pn; end if;
+      ps := null; pw := null;
+      if pu <> 'km' then
+        begin ps := coalesce(nullif(pj->>'sets', '')::numeric, 1); exception when others then ps := null; end;
+        if ps is null or ps < 1 or ps > 100 then raise exception '%: 세트는 1~100으로 적어 주세요', pn; end if;
+      end if;
+      if pu = 'kg' then
+        begin pw := round((pj->>'weight')::numeric, 1); exception when others then pw := null; end;
+        if pw is null or pw <= 0 or pw > 1000 then raise exception '%: 무게(kg)를 적어 주세요', pn; end if;
+      end if;
+      pts := pts || jsonb_strip_nulls(jsonb_build_object('name', pn, 'unit', pu, 'amount', pa, 'sets', ps, 'weight', pw));
+    end loop;
+    base := case when pts->0->>'unit' = 'kg' then 'reps' else pts->0->>'unit' end;
+    u := base;
+    select coalesce(sum((x->>'amount')::numeric * coalesce((x->>'sets')::int, 1)), 0) into amt
+      from jsonb_array_elements(pts) x where case when x->>'unit' = 'kg' then 'reps' else x->>'unit' end = base;
+    amt := case u when 'km' then round(amt, 1) else round(amt) end;
+    select array_agg(x->>'name' order by o) into its from jsonb_array_elements(pts) with ordinality t(x, o);
+  end if;
   if amt is null or amt <= 0 then raise exception '숫자를 적어 주세요'; end if;
   cap := case u when 'sec' then 36000 when 'reps' then 10000 else 300 end;
-  if amt > cap then raise exception '한 번에 기록할 수 있는 숫자를 넘었어요 (최대 %)', cap; end if;
+  if jsonb_array_length(pts) = 0 and amt > cap then raise exception '한 번에 기록할 수 있는 숫자를 넘었어요 (최대 %)', cap; end if;   -- 종목별 기록은 종목마다 따로 확인했다
   if d > kst_today() or d < kst_today() - 6 then raise exception '최근 7일까지만 기록할 수 있어요'; end if;
   if cardinality(coalesce(p_photos, '{}')) > 4 then raise exception '사진은 4장까지 올릴 수 있어요'; end if;
   foreach ph in array coalesce(p_photos, '{}') loop
     if split_part(ph, '/', 1) <> m.id::text then raise exception '사진 경로가 올바르지 않아요'; end if;
   end loop;
   w := jsonb_build_object('kind', p_kind, 'amount', amt, 'unit', u, 'intensity', case when p_intensity between 1 and 10 then p_intensity else 5 end);
-  -- 세부 종목(챌린지 종목과 같은 목록): 공백 정리 · 중복 제거 · 30자 · 최대 8개
-  select coalesce(array_agg(x order by o), '{}') into its from (
-    select x, min(o) as o from (select left(trim(v), 30) as x, o from unnest(coalesce(p_items, '{}')) with ordinality as t(v, o)) a
-    where x <> '' group by x) b;
-  its := its[1:8];
+  if jsonb_array_length(pts) > 0 then
+    w := w || jsonb_build_object('parts', pts);
+  else
+    -- 세부 종목만(숫자 없이): 공백 정리 · 중복 제거 · 30자 · 최대 8개
+    select coalesce(array_agg(x order by o), '{}') into its from (
+      select x, min(o) as o from (select left(trim(v), 30) as x, o from unnest(coalesce(p_items, '{}')) with ordinality as t(v, o)) a
+      where x <> '' group by x) b;
+    its := its[1:8];
+  end if;
   if cardinality(its) > 0 then w := w || jsonb_build_object('items', to_jsonb(its)); end if;
   insert into posts (member_id, text, photos, workout, work_date)
   values (m.id, left(trim(coalesce(p_memo, '')), 200), coalesce(p_photos, '{}'), w, d)
@@ -915,7 +952,7 @@ drop trigger if exists notifications_push on notifications;
 create trigger notifications_push after insert on notifications for each row execute function _push_out();
 
 -- 서버 설정 버전 (앱의 js/version.js SCHEMA_VERSION 과 같아야 한다). 낮으면 앱이 사범님께 이 파일을 다시 실행하라고 알려 준다.
-create or replace function schema_version() returns int language sql immutable as $$ select 24 $$;
+create or replace function schema_version() returns int language sql immutable as $$ select 25 $$;
 
 revoke all on all functions in schema public from public, anon;
 grant execute on all functions in schema public to authenticated;

@@ -603,3 +603,26 @@ test('log_workout counts the way the picked exercise is counted (sit-ups in reps
   assert.equal(c.workout.unit, 'reps');
   for (const p of [a, b, c]) await rpc(U.coach, 'remove_post', { post_id: p.id });
 });
+
+test('log_workout keeps one line per picked exercise (up to 5, in order) with the right fields', async () => {
+  await rpc(U.coach, 'admin_set_join_code', { code: '0000' });
+  const parts = [
+    { name: '푸시업', unit: 'reps', amount: 20, sets: 3 },
+    { name: '플랭크', unit: 'sec', amount: 90 },
+    { name: '벤치프레스', unit: 'kg', amount: 10, sets: 3, weight: 60.25 },
+  ];
+  const p = await rpc(U.coach, 'log_workout', { p_kind: 'fitness', p_amount: 1, p_parts: JSON.stringify(parts) });
+  assert.deepEqual(p.workout.parts, [
+    { name: '푸시업', unit: 'reps', amount: 20, sets: 3 },
+    { name: '플랭크', unit: 'sec', amount: 90, sets: 1 },
+    { name: '벤치프레스', unit: 'kg', amount: 10, sets: 3, weight: 60.3 },
+  ]);
+  assert.deepEqual(p.workout.items, ['푸시업', '플랭크', '벤치프레스']);
+  assert.deepEqual([p.workout.unit, p.workout.amount], ['reps', 90]);   // 첫 종목 방식(횟수)끼리: 20×3 + 10×3
+  await rpc(U.coach, 'remove_post', { post_id: p.id });
+  const six = Array.from({ length: 6 }, (_, i) => ({ name: `운동${i}`, unit: 'reps', amount: 1 }));
+  await rejects(rpc(U.coach, 'log_workout', { p_kind: 'fitness', p_amount: 1, p_parts: JSON.stringify(six) }), /5개까지/);
+  await rejects(rpc(U.coach, 'log_workout', { p_kind: 'fitness', p_amount: 1, p_parts: JSON.stringify([{ name: '딥스', unit: 'reps', amount: 0 }]) }), /딥스: 숫자/);
+  await rejects(rpc(U.coach, 'log_workout', { p_kind: 'fitness', p_amount: 1, p_parts: JSON.stringify([{ name: '벤치프레스', unit: 'kg', amount: 10 }]) }), /벤치프레스: 무게/);
+  await rejects(rpc(U.coach, 'log_workout', { p_kind: 'fitness', p_amount: 1, p_parts: JSON.stringify([{ name: '스쿼트', unit: 'reps', amount: 10, sets: 101 }]) }), /세트는 1~100/);
+});

@@ -166,3 +166,21 @@ test('every exercise has a counting method, and the record input follows the pic
   assert.deepEqual(unitsOf('윗몸일으키기'), ['reps']);
   assert.deepEqual(unitsOf('마운틴클라이머'), ['sec', 'reps']);
 });
+
+test('per-exercise lines: fields by method, Korean errors naming the exercise, a total for the feed', async () => {
+  const { normParts, partsTotal, partUnits, partText, workoutSummary, MAX_ITEMS } = await import('../js/core/catalog.js');
+  assert.equal(MAX_ITEMS, 5);
+  assert.deepEqual(partUnits('푸시업'), ['reps']);
+  assert.deepEqual(partUnits('딥스'), ['reps']);
+  assert.deepEqual(partUnits('플랭크'), ['sec']);
+  assert.deepEqual(partUnits('벤치프레스'), ['kg', 'reps']);
+  assert.deepEqual(partUnits('러닝'), ['km', 'sec']);
+  assert.deepEqual(partUnits('내 운동', 'kg'), ['kg', 'reps']);
+  const ps = normParts([{ name: '푸시업', unit: 'reps', amount: '20', sets: '3' }, { name: '플랭크', unit: 'sec', amount: 90, sets: '' }, { name: '벤치프레스', unit: 'kg', amount: 10, sets: 3, weight: '60' }]);
+  assert.deepEqual(partsTotal(ps), { unit: 'reps', amount: 90 });
+  assert.equal(partText(ps[2]), '60kg 10회 × 3세트');
+  assert.equal(workoutSummary({ kind: 'fitness', parts: ps, intensity: 6 }), '푸시업 20회 × 3세트 · 플랭크 1분 30초 · 벤치프레스 60kg 10회 × 3세트 · 강도 6');
+  assert.throws(() => normParts([{ name: '딥스', unit: 'reps', amount: '' }]), /딥스: 몇 회/);
+  assert.throws(() => normParts([{ name: '벤치프레스', unit: 'kg', amount: 5 }]), /벤치프레스: 무게/);
+  assert.throws(() => normParts(Array.from({ length: 6 }, (_, i) => ({ name: `a${i}`, unit: 'reps', amount: 1 }))), /5개까지/);
+});

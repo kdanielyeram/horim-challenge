@@ -150,12 +150,21 @@ export async function createSupa({ url, key, client } = {}) {
       remove: id => call('remove_feedback', { feedback_id: id }),
     },
     workouts: {
-      async log({ kind, unit, amount, intensity = 5, memo = '', photos = [], date = null, items = [] }) {
+      async log({ kind, unit, amount, intensity = 5, memo = '', photos = [], date = null, items = [], parts = null }) {
         const paths = await upload(photos);
         try {
           const args = { p_kind: kind, p_unit: unit || null, p_amount: Number(amount), p_intensity: Number(intensity), p_memo: memo, p_photos: paths, p_date: date, p_items: items };
-          // 서버 SQL을 아직 안 올렸으면(p_unit 모름) 예전 방식으로라도 기록한다
-          const p = await call('log_workout', args).catch(e => { if (!e.oldServer) throw e; delete args.p_unit; return call('log_workout', args); });
+          if (parts?.length) args.p_parts = parts;
+          // 서버 SQL을 아직 안 올렸으면 모르는 칸을 하나씩 빼고 예전 방식으로라도 기록한다(종목별 → 세는 방식 → 기본)
+          const tryCall = async drop => {
+            try { return await call('log_workout', args); } catch (e) {
+              const k = drop.find(x => x in args);
+              if (!e.oldServer || !k) throw e;
+              delete args[k];
+              return tryCall(drop);
+            }
+          };
+          const p = await tryCall(['p_parts', 'p_unit']);
           return api.posts.get(p.id);
         } catch (e) {
           await removePhotos(paths).catch(() => {});
