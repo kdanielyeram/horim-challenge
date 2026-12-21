@@ -15,6 +15,10 @@ export async function seed() {
   const id = () => crypto.randomUUID();
   const people = [['민준', '고1', '고등부', '2품'], ['서연', '중3', '중등부', '높은 빨간띠'], ['지호', '고2', '고등부', '3품'], ['하린', '성인', '성인부', '1단'], ['도윤', '고3', '고등부', '3단']]
     .map(([nickname, grade, cls, rank]) => ({ id: id(), nickname, grade, cls, rank, role: 'member', status: 'approved', pinHash: me.pinHash, failed: 0, lockedUntil: 0, createdAt: iso(12) }));
+  // 예시 프로필 사진 두 명 (나머지는 이름 첫 글자)
+  const face = (bg, e) => `data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200" fill="${bg}"/><text x="100" y="128" font-size="96" text-anchor="middle">${e}</text></svg>`)}`;
+  people[1].avatar = face('#F4C9CC', '🐯');
+  people[3].avatar = face('#C9D3F4', '🥋');
   db.members.push(...people, { id: id(), nickname: '새싹', grade: '중3', cls: '중등부', rank: '흰띠', role: 'member', status: 'pending', pinHash: me.pinHash, failed: 0, lockedUntil: 0, createdAt: iso(0) });
   const all = [me, ...people];
   const chs = [

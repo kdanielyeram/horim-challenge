@@ -25,22 +25,22 @@ export function registerHome() {
 
       el.innerHTML = `
         <header class="topbar"><div class="grow"><p class="small muted hello-date"></p><h1 class="hello-name"></h1></div>
-          <div class="topbar-right"><button class="icon-btn" data-act="notices" aria-label="공지사항">📢<span class="badge-dot nb-dot hidden"></span></button>
-            <button class="icon-btn" data-act="notifs" aria-label="알림">🔔<span class="badge-dot nf-dot hidden"></span></button>
+          <div class="topbar-right"><button class="icon-btn top-ic" data-act="notices" aria-label="공지사항"><svg viewBox="0 0 24 24"><path d="M4 10v4a1 1 0 0 0 1 1h2.5L15 19V5L7.5 9H5a1 1 0 0 0-1 1z"/><path d="M7.5 15l1 4.2"/><path d="M18.5 9.5a3.5 3.5 0 0 1 0 5"/></svg><span class="badge-dot nb-dot hidden"></span></button>
+            <button class="icon-btn top-ic" data-act="notifs" aria-label="알림"><svg viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span class="badge-dot nf-dot hidden"></span></button>
             <button class="me-btn" data-act="me" aria-label="내 현황"></button></div></header>
         <div class="banners"></div>
         <section class="card ink streak-card"></section>
         <button class="card trained-card press" data-act="trained"></button>
+        <div class="section-title"><h2>순위</h2><span class="small muted">꾸준할수록 올라가요</span></div>
+        <div class="seg" data-seg="range"><span class="seg-pill"></span><button data-v="day">오늘</button><button class="on" data-v="week">이번 주</button><button data-v="month">이번 달</button></div>
+        <div class="chips scroll" style="margin-top:10px">${['', ...CLASSES].map(c => `<button class="chip ${c === '' ? 'on' : ''}" data-cls="${c}">${c || '전체'}</button>`).join('')}</div>
+        <section class="rank-area"></section>
         <div class="section-title"><h2>오늘의 챌린지</h2><button class="link" data-act="record">+ 기록하기</button></div>
         <div class="hscroll today-list"></div>
         <div class="section-title"><h2>호림 달력</h2><span class="small muted">날짜를 누르면 누가 했는지 보여요</span></div>
         <section class="card cal-card">
           <div class="cal-head"><button class="icon-btn" data-act="prev" aria-label="이전 달">‹</button><h2 class="cal-title"></h2><button class="icon-btn" data-act="next" aria-label="다음 달">›</button></div>
           <div class="cal-grid"></div></section>
-        <div class="section-title"><h2>순위</h2><span class="small muted">꾸준할수록 올라가요</span></div>
-        <div class="seg" data-seg="range"><span class="seg-pill"></span><button data-v="day">오늘</button><button class="on" data-v="week">이번 주</button><button data-v="month">이번 달</button></div>
-        <div class="chips scroll" style="margin-top:10px">${['', ...CLASSES].map(c => `<button class="chip ${c === '' ? 'on' : ''}" data-cls="${c}">${c || '전체'}</button>`).join('')}</div>
-        <section class="rank-area"></section>
         <button class="fab fab-wide" data-act="record" aria-label="기록하기">＋ 기록</button>`;
 
       const $ = s => el.querySelector(s);
@@ -52,7 +52,7 @@ export function registerHome() {
         $('.hello-name').innerHTML = `<span>${esc(nm)}${/님$/.test(nm) ? '' : '님'},</span> <span class="nowrap">오늘도 한 판!</span>`;   // 줄이 바뀌면 이름 뒤에서
         const ns = await api.notifs.list();
         $('.nf-dot').classList.toggle('hidden', !ns.some(n => !n.read));
-        $('.me-btn').innerHTML = avatar(nm, 34);
+        $('.me-btn').innerHTML = avatar(nm, 34, state.me.avatarUrl);
       };
 
       const paintBanners = async () => {
@@ -97,11 +97,13 @@ export function registerHome() {
         let t;
         try { t = await api.workouts.today(); } catch { return; }
         const pct = t.total ? Math.round((t.count / t.total) * 100) : 0;
-        const shown = t.names.slice(0, 5);
+        const people = t.people || t.names.map(nickname => ({ nickname }));
+        const FACES = 8;
         $('.trained-card').innerHTML = `<div class="row between"><p class="small muted">오늘 훈련한 수련생</p><span class="faint small">커뮤니티 ›</span></div>
           <div class="row" style="align-items:baseline;gap:4px;margin-top:2px"><span class="trained-num">${lastTrained}</span><b>명</b><span class="small muted">&nbsp;/ 전체 ${t.total}명</span></div>
           <div class="progress" style="margin-top:8px"><i style="width:${pct}%"></i></div>
-          <p class="tiny muted" style="margin-top:8px">${t.count ? `${shown.map(esc).join(' · ')}${t.names.length > shown.length ? ` 외 ${t.names.length - shown.length}명` : ''}` : '아직 아무도 기록하지 않았어요. 첫 기록을 남겨 보세요!'}</p>`;
+          ${t.count ? `<div class="trained-faces" aria-label="오늘 기록한 사람: ${esc(t.names.join(', '))}">${people.slice(0, FACES).map(p => avatar(p.nickname, 30, p.avatarUrl)).join('')}${people.length > FACES ? `<span class="tiny muted more">+${people.length - FACES}명</span>` : ''}</div>
+          <p class="tiny muted" style="margin-top:6px">${people.slice(0, 5).map(p => esc(p.nickname)).join(' · ')}${people.length > 5 ? ` 외 ${people.length - 5}명` : ''}</p>` : '<p class="tiny muted" style="margin-top:8px">아직 아무도 기록하지 않았어요. 첫 기록을 남겨 보세요!</p>'}`;
         countUp($('.trained-num'), lastTrained, t.count, 700);   // 숫자는 툭 바꾸지 않고 굴린다
         lastTrained = t.count;
       };

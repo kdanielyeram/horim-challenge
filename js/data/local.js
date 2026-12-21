@@ -1,6 +1,14 @@
 // localStorage 데모 백엔드. Supabase 백엔드(supa.js)와 같은 인터페이스.
 import { todayKST, startDateFor, canRecordOn, isLate, addDays } from '../core/dates.js';
 import { SCHEMA_VERSION } from '../version.js';
+import { rememberFaces } from '../core/faces.js';
+
+async function dataUrl(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return `data:image/jpeg;base64,${btoa(bin)}`;
+}
 import { GRADES, divisionOf, beltsFor, NOTICE_KINDS, feedMatch, workoutKind, WORKOUT_MAX } from '../core/catalog.js';
 import { isDayComplete, activeDatesByMember, streakOf } from '../core/scoring.js';
 import { dailyAmount, MAX_ENTRY } from '../core/catalog.js';
@@ -27,7 +35,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
     const buf = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(`horim:${pin}`));
     return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
   };
-  const pub = m => m && ({ id: m.id, nickname: m.nickname, grade: m.grade, cls: m.cls, rank: m.rank, role: m.role, status: m.status, createdAt: m.createdAt });
+  const pub = m => { if (!m) return m; const x = { id: m.id, nickname: m.nickname, grade: m.grade, cls: m.cls, rank: m.rank, role: m.role, status: m.status, createdAt: m.createdAt, avatarUrl: m.avatar || null }; rememberFaces([x]); return x; };
   const sessionId = () => storage.getItem(SESSION_KEY);
   const meIn = db => db.members.find(m => m.id === sessionId()) || null;
   const needMe = db => meIn(db) || fail('다시 로그인해 주세요');
@@ -136,6 +144,14 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
       },
       async logout() { storage.removeItem(SESSION_KEY); },
       async me() { return pub(meIn(load())); },
+      // 프로필 사진(데모: 이 기기에 작은 JPEG 로 저장). null 이면 글자로 되돌림
+      async setAvatar(blob) {
+        const db = load();
+        const me = needApproved(db);
+        me.avatar = blob ? await dataUrl(blob) : null;
+        save(db);
+        return pub(me);
+      },
       async updateProfile({ nickname, grade, cls, rank }) {
         const db = load();
         const me = needMe(db);
@@ -323,8 +339,8 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         const t = todayKST(now());
         const students = db.members.filter(m => m.status === 'approved' && m.role !== 'coach');
         const ids = new Set(db.posts.filter(p => !p.hidden && p.workout && p.workDate === t).map(p => p.memberId));
-        const names = students.filter(m => ids.has(m.id)).map(m => m.nickname);
-        return { count: names.length, total: students.length, names };
+        const people = students.filter(m => ids.has(m.id)).map(pub);
+        return { count: people.length, total: students.length, names: people.map(m => m.nickname), people };
       },
     },
 

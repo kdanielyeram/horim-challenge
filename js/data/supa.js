@@ -1,6 +1,7 @@
 // Supabase 백엔드. local.js 와 같은 인터페이스.
 // 쓰기는 전부 supabase/schema.sql 의 RPC 함수로, 읽기는 RLS 로 보호된 테이블에서.
 import { feedMatch } from '../core/catalog.js';
+import { rememberFaces } from '../core/faces.js';
 import { todayKST } from '../core/dates.js';
 
 const BUCKET = 'photos';
@@ -19,7 +20,7 @@ async function loadClientLib() {
 }
 
 const num = v => (v == null ? null : Number(v));
-const mem = r => r && ({ id: r.id, nickname: r.nickname, grade: r.grade, cls: r.cls, rank: r.rank, role: r.role, status: r.status, createdAt: r.created_at ?? r.createdAt });
+const mem = r => r && ({ id: r.id, nickname: r.nickname, grade: r.grade, cls: r.cls, rank: r.rank, role: r.role, status: r.status, createdAt: r.created_at ?? r.createdAt, avatar: r.avatar || null, avatarUrl: null });
 const chal = r => r && ({
   id: r.id, createdBy: r.created_by, title: r.title, category: r.category, exercise: r.exercise, side: r.side,
   unit: r.unit, mode: r.mode, perSet: num(r.per_set), sets: num(r.sets), weight: num(r.weight), target: num(r.target),
@@ -53,10 +54,22 @@ export async function createSupa({ url, key, client } = {}) {
       if (page.length < PAGE) return out;
     }
   };
+  // 프로필 사진 주소(서명 주소)는 경로별로 기억해 둔다: 매번 새로 받으면 사진이 깜빡이며 다시 내려받아진다.
+  const faceUrls = new Map();
+  const withFaces = async list => {
+    const need = [...new Set(list.filter(m => m?.avatar && !(faceUrls.get(m.avatar)?.exp > Date.now())).map(m => m.avatar))];
+    if (need.length) {
+      const got = await sign(need);
+      for (const p of need) if (got.get(p)) faceUrls.set(p, { url: got.get(p), exp: Date.now() + (SIGN_SECONDS - 600) * 1000 });
+    }
+    for (const m of list) if (m) m.avatarUrl = m.avatar ? faceUrls.get(m.avatar)?.url || null : null;
+    rememberFaces(list);
+    return list;
+  };
   let meCache = null;
-  const me = async () => (meCache ||= mem(await call('me')));
+  const me = async () => (meCache ||= (await withFaces([mem(await call('me'))]))[0]);
   const myId = async () => (await me())?.id || fail('다시 로그인해 주세요');
-  const memberMap = async () => new Map((await allRows(() => sb.from('members').select('id, nickname, grade, cls, rank, role, status, created_at').order('created_at'))).map(r => [r.id, mem(r)]));
+  const memberMap = async () => new Map((await withFaces((await allRows(() => sb.from('members').select('id, nickname, grade, cls, rank, role, status, created_at, avatar').order('created_at'))).map(mem))).map(m => [m.id, m]));
   const sign = async paths => {
     if (!paths.length) return new Map();
     const { data, error } = await sb.storage.from(BUCKET).createSignedUrls(paths, SIGN_SECONDS);
@@ -139,8 +152,8 @@ export async function createSupa({ url, key, client } = {}) {
         const [list, members] = await Promise.all([allRows(() => sb.from('posts').select('member_id').eq('work_date', t)), memberMap()]);
         const ids = new Set(list.map(r => r.member_id));
         const students = [...members.values()].filter(m => m.status === 'approved' && m.role !== 'coach');
-        const names = students.filter(m => ids.has(m.id)).map(m => m.nickname);
-        return { count: names.length, total: students.length, names };
+        const people = students.filter(m => ids.has(m.id));
+        return { count: people.length, total: students.length, names: people.map(m => m.nickname), people };
       },
     },
     auth: {
@@ -163,9 +176,18 @@ export async function createSupa({ url, key, client } = {}) {
         return meCache;
       },
       async logout() { await call('logout'); meCache = null; },
-      async me() { meCache = mem(await call('me')); return meCache; },
+      async me() { meCache = (await withFaces([mem(await call('me'))]))[0]; return meCache; },
+      // 프로필 사진: 새 사진을 올리고 → 서버에 경로 저장 → 예전 사진 파일 지우기. null 이면 글자로 되돌림
+      async setAvatar(blob) {
+        const [path] = blob ? await upload([blob]) : [null];
+        let r;
+        try { r = await call('set_avatar', { p_path: path }); } catch (e) { if (path) await removePhotos([path]).catch(() => {}); throw e; }
+        if (r.old) await removePhotos([r.old]).catch(() => {});
+        meCache = (await withFaces([mem(r.member)]))[0];
+        return meCache;
+      },
       async updateProfile({ nickname, grade, cls, rank }) {
-        meCache = mem(await call('update_profile', { p_nickname: nickname ?? null, p_grade: grade ?? null, p_cls: cls ?? null, p_rank: rank ?? null }));
+        meCache = (await withFaces([mem(await call('update_profile', { p_nickname: nickname ?? null, p_grade: grade ?? null, p_cls: cls ?? null, p_rank: rank ?? null }))]))[0];
         return meCache;
       },
       changePin: (oldPin, newPin) => call('change_pin', { old_pin: String(oldPin), new_pin: String(newPin) }),

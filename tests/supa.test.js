@@ -171,5 +171,7 @@ test('today counts students (not coaches) with a record dated today', async () =
     posts: [{ member_id: 'c1', work_date: t }, { member_id: 'm1', work_date: t }, { member_id: 'm1', work_date: t }, { member_id: 'm2', work_date: '2000-01-01' }],
   }, { me: () => ME });
   const api = await createSupa({ client: c });
-  assert.deepEqual(await api.workouts.today(), { count: 1, total: 2, names: ['민준'] });
+  const r = await api.workouts.today();
+  assert.deepEqual({ count: r.count, total: r.total, names: r.names }, { count: 1, total: 2, names: ['민준'] });
+  assert.deepEqual(r.people.map(p => p.nickname), ['민준']);   // 홈 카드에 얼굴로 보여 줄 사람들
 });

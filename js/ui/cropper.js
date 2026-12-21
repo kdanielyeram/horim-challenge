@@ -5,12 +5,12 @@ import { overlay, haptic, reduced, toast } from './motion.js';
 
 let seq = 0;
 
-export function cropImage(file, { prev = null, step = '' } = {}) {
+export function cropImage(file, { prev = null, step = '', round = false } = {}) {
   return new Promise(resolve => {
     const root = document.getElementById('sheet-root');
     const url = URL.createObjectURL(file);
     const el = document.createElement('div');
-    el.className = 'cropper';
+    el.className = `cropper${round ? ' round' : ''}`;
     el.setAttribute('role', 'dialog');
     el.setAttribute('aria-label', '사진 맞추기');
     el.innerHTML = `
@@ -35,7 +35,7 @@ export function cropImage(file, { prev = null, step = '' } = {}) {
     const frameEl = el.querySelector('.cropper-frame');
     const zoom = el.querySelector('input[type=range]');
     let iw = 0, ih = 0, fw = 0, fh = 0, base = 1;
-    let ratio = prev?.ratio || 'orig';
+    let ratio = round ? '1:1' : prev?.ratio || 'orig';   // 프로필 사진은 동그란 1:1 고정
     let v = { z: prev?.view?.z || 1, x: 0, y: 0 };
 
     const layout = (animate = false) => {

@@ -451,3 +451,20 @@ test('server reports the schema version the app expects', async () => {
   const { SCHEMA_VERSION } = await import('../js/version.js');
   assert.equal(await rpc(U.coach, 'schema_version'), SCHEMA_VERSION);
 });
+
+test('profile photo: only a jpg in my own folder, readable by members, old path returned for cleanup', async () => {
+  const [{ id: cid }] = await as(U.coach, `select id from members where nickname = '관장님'`);
+  const p1 = `${cid}/11111111-1111-4111-8111-111111111111.jpg`;
+  const p2 = `${cid}/22222222-2222-4222-8222-222222222222.jpg`;
+  await rejects(rpc(U.coach, 'set_avatar', { p_path: `00000000-0000-0000-0000-000000000000/11111111-1111-4111-8111-111111111111.jpg` }), /사진 경로/);
+  await rejects(rpc(U.coach, 'set_avatar', { p_path: `${cid}/../x.jpg` }), /사진 경로/);
+  let r = await rpc(U.coach, 'set_avatar', { p_path: p1 });
+  assert.equal(r.member.avatar, p1); assert.equal(r.old, null);
+  r = await rpc(U.coach, 'set_avatar', { p_path: p2 });
+  assert.equal(r.member.avatar, p2); assert.equal(r.old, p1);
+  assert.equal((await rpc(U.coach, 'me')).avatar, p2);
+  const [row] = await as(U.coach, `select avatar from members where id = $1`, [cid]);   // 다른 화면에서 읽을 수 있다
+  assert.equal(row.avatar, p2);
+  r = await rpc(U.coach, 'set_avatar', { p_path: null });   // 기본(글자)으로 되돌리기
+  assert.equal(r.member.avatar, null); assert.equal(r.old, p2);
+});

@@ -445,3 +445,25 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 .my-del:active { background: var(--surface-2); }
 .add-chip { border-style: dashed; color: var(--accent); }
 .my-add { margin-top: 12px; padding: 14px; border-radius: 16px; background: var(--surface); border: 1.5px solid var(--line); }
+
+/* 프로필 사진 맞추기: 비율 고르기 없이 동그란 틀 */
+.cropper.round .cropper-ratios { display: none; }
+.cropper.round .cropper-frame { border-radius: 50%; }
+.cropper.round .cropper-frame i { display: none; }
+/* 프로필 사진 */
+.avatar.photo { background: var(--surface-2); overflow: hidden; }
+.avatar.photo img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar-edit { display: flex; flex-direction: column; align-items: center; gap: 10px; margin: 4px 0 18px; }
+.avatar-edit .cam { position: relative; border-radius: 50%; }
+.avatar-edit .cam::after { content: ''; position: absolute; right: -2px; bottom: -2px; width: 30px; height: 30px; border-radius: 50%;
+  background: var(--navy) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 8.5A1.5 1.5 0 0 1 5.5 7h2l1.5-2h6l1.5 2h2A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z'/%3E%3Ccircle cx='12' cy='13' r='3.2'/%3E%3C/svg%3E") center / 16px no-repeat;
+  box-shadow: 0 0 0 3px var(--bg); }
+/* 오늘 훈련한 수련생 얼굴 */
+.trained-faces { display: flex; align-items: center; margin-top: 10px; min-height: 30px; }
+.trained-faces .avatar { box-shadow: 0 0 0 2px var(--surface); }
+.trained-faces .avatar + .avatar { margin-left: -8px; }
+.trained-faces .more { margin-left: 8px; }
+/* 홈 위 아이콘(공지·알림): 탭 아이콘과 같은 선 굵기 */
+.top-ic { width: 40px; height: 40px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 2px rgba(0,0,0,.06), inset 0 0 0 1px var(--line, rgba(0,0,0,.06)); }
+.top-ic svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.top-ic .badge-dot { top: 9px; right: 9px; box-shadow: 0 0 0 2px var(--surface); }

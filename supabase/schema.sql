@@ -26,6 +26,8 @@ create table if not exists members (
   created_at timestamptz not null default now()
 );
 create unique index if not exists members_nickname_uq on members (lower(nickname));
+-- 프로필 사진(사진 저장소 경로: <회원 id>/<uuid>.jpg). 없으면 이름 첫 글자.
+alter table members add column if not exists avatar text;
 -- 예전 '반'(입시반·일반·성인) → 학년에서 정해지는 '부'로 바꾼다. 여러 번 실행해도 괜찮다.
 alter table members drop constraint if exists members_cls_check;
 update members set cls = case when grade = '중3' then '중등부' when grade in ('고1', '고2', '고3') then '고등부' else '성인부' end where cls is distinct from (case when grade = '중3' then '중등부' when grade in ('고1', '고2', '고3') then '고등부' else '성인부' end);
@@ -174,7 +176,7 @@ $$ select exists (select 1 from members where id = current_member_id() and statu
 
 create or replace function member_json(m members) returns jsonb language sql immutable as
 $$ select jsonb_build_object('id', m.id, 'nickname', m.nickname, 'grade', m.grade, 'cls', m.cls, 'rank', m.rank,
-     'role', m.role, 'status', m.status, 'createdAt', m.created_at) $$;
+     'role', m.role, 'status', m.status, 'createdAt', m.created_at, 'avatar', m.avatar) $$;
 
 create or replace function _me() returns members language plpgsql stable security definer set search_path = public, extensions as $$
 declare m members;
@@ -351,6 +353,15 @@ begin
   update members set nickname = coalesce(n, nickname), grade = g, cls = _division(g), rank = r
   where id = m.id returning * into m;
   return member_json(m);
+end $$;
+
+-- 프로필 사진 바꾸기/빼기. 예전 경로를 돌려줘서 앱이 예전 사진 파일을 지운다.
+create or replace function set_avatar(p_path text) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare m members := _approved(); old text := m.avatar;
+begin
+  if p_path is not null and p_path !~ ('^' || m.id::text || '/[0-9a-f-]{36}\.jpg$') then raise exception '사진 경로가 올바르지 않아요'; end if;
+  update members set avatar = p_path where id = m.id returning * into m;
+  return jsonb_build_object('member', member_json(m), 'old', old);
 end $$;
 
 create or replace function change_pin(old_pin text, new_pin text) returns void language plpgsql security definer set search_path = public, extensions as $$
@@ -733,7 +744,7 @@ alter table feedback enable row level security;
 
 -- 직접 쓰기는 막고 읽기만 허용. pin_hash 같은 열은 아예 못 읽게 열 단위로 권한을 준다.
 revoke all on all tables in schema public from anon, authenticated;
-grant select (id, nickname, grade, cls, rank, role, status, created_at) on members to authenticated;
+grant select (id, nickname, grade, cls, rank, role, status, created_at, avatar) on members to authenticated;
 grant select on challenges, participations, entries, posts, cheers, comments, notices, notifications, feedback to authenticated;
 
 drop policy if exists r_members on members;
@@ -758,7 +769,7 @@ drop policy if exists r_feedback on feedback;
 create policy r_feedback on feedback for select to authenticated using (is_coach());
 
 -- 서버 설정 버전 (앱의 js/version.js SCHEMA_VERSION 과 같아야 한다). 낮으면 앱이 사범님께 이 파일을 다시 실행하라고 알려 준다.
-create or replace function schema_version() returns int language sql immutable as $$ select 20 $$;
+create or replace function schema_version() returns int language sql immutable as $$ select 21 $$;
 
 revoke all on all functions in schema public from public, anon;
 grant execute on all functions in schema public to authenticated;

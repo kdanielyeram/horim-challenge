@@ -1,4 +1,5 @@
 // 작은 DOM 도우미.
+import { faceOf } from '../core/faces.js';
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export function el(html) {
@@ -14,8 +15,10 @@ export function frag(html) {
 }
 
 const HUES = [228, 352, 30, 160, 270, 200, 12, 95];
-export function avatar(name = '?', size = 36) {
+export function avatar(name = '?', size = 36, url = null) {
   const n = String(name);
+  const photo = url || faceOf(n);
+  if (photo) return `<span class="avatar photo" style="--s:${size}px" aria-hidden="true"><img src="${esc(photo)}" alt="" decoding="async"></span>`;
   let h = 0;
   for (const ch of n) h = (h * 31 + ch.codePointAt(0)) >>> 0;
   const hue = HUES[h % HUES.length];

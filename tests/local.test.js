@@ -477,3 +477,15 @@ test('demo mode is always up to date with the app (no server to update)', async 
   const api = createLocal({ storage: memStorage(), now: clock() });
   assert.equal(await api.serverVersion(), SCHEMA_VERSION);
 });
+
+test('profile photo (demo): set, shown on members and today list, and removable', async () => {
+  const { api, kid } = await setup();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  const me = await api.auth.setAvatar(new Blob(['jpg'], { type: 'image/jpeg' }));
+  assert.match(me.avatarUrl, /^data:image\/jpeg;base64,/);
+  await api.workouts.log({ kind: 'kick', amount: 100, intensity: 5 });
+  const t = await api.workouts.today();
+  assert.deepEqual(t.people.map(p => [p.nickname, !!p.avatarUrl]), [['민준', true]]);
+  assert.ok((await api.members.list()).find(m => m.id === kid.id).avatarUrl);
+  assert.equal((await api.auth.setAvatar(null)).avatarUrl, null);
+});

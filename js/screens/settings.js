@@ -10,6 +10,8 @@ import { relTime } from '../core/dates.js';
 import { state, refreshMe, isCoach } from '../state.js';
 import { changed, segControl } from './shared.js';
 import { enterApp } from './onboarding.js';
+import { cropImage } from '../ui/cropper.js';
+import { prepare } from '../ui/image.js';
 import { openFeedback, openFeedbackInbox, INSTAGRAM } from './feedback.js';
 
 // 앱 점검: 뒤로 가기 문제를 원격으로 찾기 위한 화면(캡처해서 보내 주면 된다)
@@ -110,6 +112,9 @@ export function registerSettings() {
       const me = state.me;
       const grades = me.role === 'coach' ? GRADES : GRADES.filter(g => g !== '사범');
       el.innerHTML = `${header({ title: '내 정보 고치기', back: true })}
+        <div class="avatar-edit"><button type="button" class="cam press" data-act="photo" aria-label="프로필 사진 바꾸기">${avatar(me.nickname, 96, me.avatarUrl)}</button>
+          <button type="button" class="link small" data-act="photo">프로필 사진 바꾸기</button>
+          <input type="file" accept="image/*" capture="user" hidden data-pick="camera"><input type="file" accept="image/*" hidden data-pick="album"></div>
         <form onsubmit="return false">
           <label class="field"><span>닉네임</span><input class="input" name="nickname" maxlength="10" value="${esc(me.nickname)}"></label>
           <div class="field"><span>학년</span><div class="chips">${grades.map(g => `<button type="button" class="chip ${g === me.grade ? 'on' : ''}" data-grade="${g}">${g}</button>`).join('')}</div></div>
@@ -118,6 +123,42 @@ export function registerSettings() {
           <p class="err-text"></p>
           <button class="btn primary block" data-act="save">저장</button></form>`;
       let grade = me.grade;
+      // 프로필 사진: 사진 찍기 / 앨범에서 고르기 → 동그랗게 맞추기 → 바로 저장
+      const paintFace = () => { el.querySelector('.avatar-edit .cam').innerHTML = avatar(state.me.nickname, 96, state.me.avatarUrl); };
+      const savePhoto = async blob => {
+        try {
+          toast(blob ? '사진을 올리는 중…' : '사진을 빼는 중…', 1200);
+          state.me = await api.auth.setAvatar(blob);
+          await refreshMe().catch(() => {});
+          paintFace();
+          toast(blob ? '프로필 사진을 바꿨어요' : '기본 프로필로 되돌렸어요');
+          changed();
+        } catch (er) { toast(er.message || '사진을 저장하지 못했어요'); }
+      };
+      el.querySelectorAll('[data-pick]').forEach(inp => inp.addEventListener('change', async () => {
+        const f = inp.files?.[0];
+        inp.value = '';
+        if (!f) return;
+        const crop = await cropImage(f, { round: true });
+        if (!crop) return;
+        let blob;
+        try { blob = await prepare(f, crop.rect, 400); } catch { return toast('이 사진은 쓸 수 없어요'); }
+        savePhoto(blob);
+      }));
+      on(el, '[data-act=photo]', 'click', () => {
+        const body = document.createElement('div');
+        body.innerHTML = `<div class="menu-list"><button class="menu-item" data-p="camera">📷  사진 찍기</button><button class="menu-item" data-p="album">🖼️  앨범에서 고르기</button>
+          ${state.me.avatarUrl ? '<button class="menu-item" data-p="remove" style="color:var(--crimson)">기본 프로필로 되돌리기</button>' : ''}</div>
+          <p class="tiny faint" style="margin-top:10px">사진은 우리 도장 회원에게만 보여요.</p>`;
+        const s = sheet({ title: '프로필 사진', content: body });
+        body.addEventListener('click', e => {
+          const b = e.target.closest('[data-p]');
+          if (!b) return;
+          s.close();
+          if (b.dataset.p === 'remove') savePhoto(null);
+          else el.querySelector(`[data-pick=${b.dataset.p}]`).click();
+        });
+      });
       const beltSel = el.querySelector('[name=rank]');
       el.querySelector('[data-act=back]').onclick = () => router.back();
       const dirty = () => router.markDirty(true, { saved: false });
