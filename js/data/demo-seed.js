@@ -47,11 +47,11 @@ export async function seed() {
   const rec = (m, d, workout, text, photos = []) => ({ id: id(), memberId: m.id, text, photos, challengeTag: null, createdAt: iso(d), hidden: false, workDate: day(d), workout });
   db.posts.push(
     rec(people[1], 0.1, { kind: 'challenge', label: '옆차기', amount: 180, unit: 'reps', daily: true }, '다리가 후들후들하지만 내일도 간다 🔥', [photo(['#1F2E7A', '#3D52C4'], '🦵', '옆차기 DAY 6')]),
-    rec(people[0], 0.3, { kind: 'fitness', amount: 40, unit: 'min', intensity: 3 }, '푸시업·스쿼트 서킷'),
+    rec(people[0], 0.3, { kind: 'fitness', amount: 2400, unit: 'sec', intensity: 3 }, '푸시업·스쿼트 서킷'),
     rec(people[3], 0.4, { kind: 'run', amount: 5.2, unit: 'km', intensity: 2 }, '퇴근하고 한강', [photo(['#B3202A', '#E0565E'], '🏃', '5.2km'), photo(['#141414', '#3A3A3A'], '⏱', '28:40')]),
-    rec(me, 0.6, { kind: 'kick', amount: 30, unit: 'min', intensity: 3 }, '턴차기 오른발 기준, 왼 무릎 먼저!'),
-    rec(people[4], 1.2, { kind: 'poomsae', amount: 60, unit: 'min', intensity: 4 }, '입시 품새 고려 10번', [photo(['#2C3F9E', '#141414'], '🥋', '고려 ×10')]),
-    rec(people[2], 1.5, { kind: 'kyorugi', amount: 45, unit: 'min', intensity: 3 }, '스텝 연습'),
+    rec(me, 0.6, { kind: 'kick', amount: 200, unit: 'reps', intensity: 3, items: ['턴차기'] }, '턴차기 오른발 기준, 왼 무릎 먼저!'),
+    rec(people[4], 1.2, { kind: 'poomsae', amount: 3600, unit: 'sec', intensity: 4 }, '입시 품새 고려 10번', [photo(['#2C3F9E', '#141414'], '🥋', '고려 ×10')]),
+    rec(people[2], 1.5, { kind: 'kyorugi', amount: 2700, unit: 'sec', intensity: 3 }, '스텝 연습'),
   );
   db.cheers.push({ postId: db.posts[0].id, memberId: people[0].id }, { postId: db.posts[0].id, memberId: me.id }, { postId: db.posts[2].id, memberId: people[1].id });
   db.comments.push({ id: id(), postId: db.posts[0].id, memberId: people[2].id, text: '와 6일째 대박', createdAt: iso(0.05) });

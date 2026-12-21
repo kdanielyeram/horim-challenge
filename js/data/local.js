@@ -296,7 +296,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         const me = needApproved(db);
         const k = workoutKind(kind);
         if (!k) fail('운동 종류를 골라 주세요');
-        const n = k.unit === 'sec' ? Math.round(Number(amount)) : Math.round(Number(amount) * 10) / 10;
+        const n = k.unit === 'km' ? Math.round(Number(amount) * 10) / 10 : Math.round(Number(amount));
         if (!(n > 0)) fail('숫자를 적어 주세요');
         if (n > WORKOUT_MAX[k.unit]) fail(`한 번에 기록할 수 있는 숫자를 넘었어요 (최대 ${WORKOUT_MAX[k.unit]})`);
         const d = date || todayKST(now());

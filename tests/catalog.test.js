@@ -137,3 +137,13 @@ test('record sub-items for fitness include pull-ups and holds', () => {
   assert.ok(names.includes('턱걸이') && names.includes('플랭크'));
   assert.ok(itemsFor('etc').flatMap(g => g.items).includes('다리 찢기'));
 });
+
+test('every kick is counted in reps, both in challenges and in records', async () => {
+  const { CATALOG, workoutKind, workoutSummary } = await import('../js/core/catalog.js');
+  const tkd = CATALOG.find(c => c.id === 'tkd');
+  for (const id of ['kicks', 'spin']) assert.deepEqual(tkd.groups.find(g => g.id === id).units, ['reps'], id);
+  assert.equal(workoutKind('kick').unit, 'reps');
+  assert.equal(workoutSummary({ kind: 'kick', amount: 150, unit: 'reps', intensity: 6, items: ['턴차기'] }), '턴차기 · 150회 · 강도 6');
+  // 예전에 시간으로 올린 기록은 그대로 시간으로 보인다
+  assert.equal(workoutSummary({ kind: 'kick', amount: 90, unit: 'sec', intensity: 6 }), '1분 30초 · 강도 6');
+});

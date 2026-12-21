@@ -482,12 +482,12 @@ create or replace function log_workout(p_kind text, p_amount numeric, p_intensit
 language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _approved(); p posts; ph text; u text; cap numeric; amt numeric; d date := coalesce(p_date, kst_today()); w jsonb; its text[];
 begin
-  -- 시간은 초(분·초로 입력), 러닝은 km(소수 한 자리)
-  u := case when p_kind in ('poomsae', 'kyorugi', 'kick', 'fitness', 'etc') then 'sec' when p_kind = 'run' then 'km' end;
+  -- 시간은 초(분·초로 입력), 러닝은 km(소수 한 자리), 발차기는 횟수
+  u := case when p_kind in ('poomsae', 'kyorugi', 'fitness', 'etc') then 'sec' when p_kind = 'kick' then 'reps' when p_kind = 'run' then 'km' end;
   if u is null then raise exception '운동 종류를 골라 주세요'; end if;
-  amt := case u when 'sec' then round(p_amount) else round(p_amount, 1) end;
+  amt := case u when 'km' then round(p_amount, 1) else round(p_amount) end;
   if amt is null or amt <= 0 then raise exception '숫자를 적어 주세요'; end if;
-  cap := case u when 'sec' then 36000 else 300 end;
+  cap := case u when 'sec' then 36000 when 'reps' then 10000 else 300 end;
   if amt > cap then raise exception '한 번에 기록할 수 있는 숫자를 넘었어요 (최대 %)', cap; end if;
   if d > kst_today() or d < kst_today() - 6 then raise exception '최근 7일까지만 기록할 수 있어요'; end if;
   if cardinality(coalesce(p_photos, '{}')) > 4 then raise exception '사진은 4장까지 올릴 수 있어요'; end if;
@@ -758,7 +758,7 @@ drop policy if exists r_feedback on feedback;
 create policy r_feedback on feedback for select to authenticated using (is_coach());
 
 -- 서버 설정 버전 (앱의 js/version.js SCHEMA_VERSION 과 같아야 한다). 낮으면 앱이 사범님께 이 파일을 다시 실행하라고 알려 준다.
-create or replace function schema_version() returns int language sql immutable as $$ select 19 $$;
+create or replace function schema_version() returns int language sql immutable as $$ select 20 $$;
 
 revoke all on all functions in schema public from public, anon;
 grant execute on all functions in schema public to authenticated;

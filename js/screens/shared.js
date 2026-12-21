@@ -101,7 +101,10 @@ export async function openRecord({ partId = null, date = null } = {}) {
         <div class="rec-items" data-nodrag><p class="tiny faint">세부 종목 · 여러 개 고를 수 있어요 (선택)</p>${[...itemsFor(kind), { label: '내가 추가한 운동', items: myItemsFor(kind), mine: true }].map(g => `<p class="grp">${esc(g.label)}</p>
           <div class="chips">${g.items.map(it => { const c = `<button class="chip ${picked.includes(it) ? 'on' : ''}" data-item="${esc(it)}">${esc(it)}</button>`; return g.mine ? `<span class="my-chip">${c}<button class="my-del" data-delrec="${esc(it)}" aria-label="${esc(it)} 지우기">✕</button></span>` : c; }).join('')}${g.mine ? '<button class="chip add-chip" data-act="rec-add">＋ 추가</button>' : ''}</div>`).join('')}
           <div class="rec-new hidden row" style="gap:8px;margin-top:8px"><input class="input grow" name="recNew" maxlength="20" placeholder="목록에 없는 운동 이름"><button class="btn primary" data-act="rec-new-save" style="flex:none;padding:0 16px">추가</button></div></div>
-        ${k.unit === 'km'
+        ${k.unit === 'reps'
+          ? `<div class="rec-amount"><input name="amount" type="number" inputmode="numeric" min="0" step="1" placeholder="0" value="${esc(amount)}" aria-label="횟수"><span>회</span></div>
+             <div class="quick">${[10, 50, 100, 300].map(n => `<button data-add="${n}">+${n}회</button>`).join('')}</div>`
+          : k.unit === 'km'
           ? `<div class="rec-amount"><input name="amount" type="number" inputmode="decimal" min="0" step="0.1" placeholder="0" value="${esc(amount)}" aria-label="거리"><span>km</span></div>
              <div class="quick">${[1, 3, 5, 10].map(n => `<button data-add="${n}">+${n}km</button>`).join('')}</div>`
           : `<div class="rec-amount"><input name="mins" type="number" inputmode="numeric" min="0" max="600" placeholder="0" value="${esc(mins)}" aria-label="분"><span>분</span>
@@ -183,9 +186,9 @@ export async function openRecord({ partId = null, date = null } = {}) {
         const x = all.find(a => a.part.id === curPart);
         await api.entries.add({ partId: curPart, date: day, amount: x.ch.mode === 'daily' ? dailyAmount(x.ch) : Number(amount), memo });
       } else {
-        const km = workoutKind(kind).unit === 'km';
-        const value = km ? Number(amount) : clockNow();
-        if (!(value > 0)) { busy(btn, false); shake(body.querySelector('.rec-amount')); toast(km ? '몇 km 했는지 적어 주세요' : '몇 분 몇 초 했는지 적어 주세요'); return; }
+        const unit = workoutKind(kind).unit;
+        const value = unit === 'sec' ? clockNow() : Number(amount);
+        if (!(value > 0)) { busy(btn, false); shake(body.querySelector('.rec-amount')); toast({ km: '몇 km 했는지 적어 주세요', reps: '몇 회 했는지 적어 주세요' }[unit] || '몇 분 몇 초 했는지 적어 주세요'); return; }
         await api.workouts.log({ kind, items: picked, amount: value, intensity: level, memo, photos: photos.map(p => p.blob), date: day });
         localStorage.setItem(LAST_KIND, kind);
       }

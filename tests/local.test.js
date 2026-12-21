@@ -397,12 +397,16 @@ test('workout records are checked: kind, amount, recent 7 days', async () => {
   await assert.rejects(api.workouts.log({ kind: 'run', amount: 0, intensity: 2 }), /숫자/);
   await assert.rejects(api.workouts.log({ kind: 'run', amount: 301, intensity: 2 }), /최대 300/);
   await assert.rejects(api.workouts.log({ kind: 'run', amount: 5, intensity: 2, date: '2026-12-13' }), /최근 7일/);
-  await assert.rejects(api.workouts.log({ kind: 'kick', amount: 36001, intensity: 2 }), /최대 36000/);
+  await assert.rejects(api.workouts.log({ kind: 'fitness', amount: 36001, intensity: 2 }), /최대 36000/);
+  await assert.rejects(api.workouts.log({ kind: 'kick', amount: 10001, intensity: 2 }), /최대 10000/);
   const late = await api.workouts.log({ kind: 'run', amount: 5.5, intensity: 11, date: '2026-12-18' });
   assert.equal(late.late, true);
   assert.equal(late.workout.unit, 'km');
   assert.equal(late.workout.intensity, 5);   // 1~10 밖의 강도는 가운데(5)로
-  assert.equal((await api.workouts.log({ kind: 'kick', amount: 59.6, intensity: 10 })).workout.amount, 60);   // 초는 정수
+  assert.equal((await api.workouts.log({ kind: 'fitness', amount: 59.6, intensity: 10 })).workout.amount, 60);   // 초는 정수
+  // 발차기는 횟수(회)로 센다
+  const kick = await api.workouts.log({ kind: 'kick', amount: 120.4, intensity: 6 });
+  assert.deepEqual([kick.workout.amount, kick.workout.unit], [120, 'reps']);
 });
 
 test('checking off a challenge posts it to the feed, cancelling it takes the post away', async () => {

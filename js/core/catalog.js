@@ -29,7 +29,7 @@ export const CATALOG = [
   {
     id: 'tkd', label: '태권도', icon: '🥋',
     groups: [
-      { id: 'kicks', label: '기본발차기', sided: true, units: ['reps', 'sec'],
+      { id: 'kicks', label: '기본발차기', sided: true, units: ['reps'],
         items: ['앞차기', '옆차기', '돌려차기', '내려차기', '뒤차기', '후려차기', '뒤후려차기', '턴차기', '나래차기'] },
       { id: 'spin', label: '회전 · 도약 발차기', units: ['reps'],
         items: ['회전발차기', '도약발차기', '540', '720', '역턴', '돌3방', '앞3방', '가위3방', '옆3방'] },
@@ -150,15 +150,15 @@ export function categoryOf(id) {
 export const WORKOUT_KINDS = [
   { key: 'poomsae', icon: '🥋', label: '품새', unit: 'sec' },
   { key: 'kyorugi', icon: '🥊', label: '겨루기', unit: 'sec' },
-  { key: 'kick', icon: '🦵', label: '발차기', unit: 'sec' },
+  { key: 'kick', icon: '🦵', label: '발차기', unit: 'reps' },
   { key: 'fitness', icon: '💪', label: '체력', unit: 'sec' },
   { key: 'run', icon: '🏃', label: '러닝', unit: 'km' },
   { key: 'etc', icon: '✨', label: '기타 운동', unit: 'sec' },
 ];
-// 강도 1~10. 시간은 초로 저장(분·초로 입력), 러닝은 km.
+// 강도 1~10. 시간은 초로 저장(분·초로 입력), 러닝은 km, 발차기는 횟수.
 export const INTENSITY_MAX = 10;
 export const INTENSITY_MID = 5;
-export const WORKOUT_MAX = { sec: 36000, km: 300 };
+export const WORKOUT_MAX = { sec: 36000, km: 300, reps: 10000 };
 // 쉬울수록 옅은, 힘들수록 진한 호림 빨강
 export const intensityColor = n => `rgba(179, 32, 42, ${(0.12 + (Math.min(10, Math.max(1, n)) - 1) * (0.88 / 9)).toFixed(2)})`;
 export const clock = sec => { const m = Math.floor(sec / 60), s = Math.round(sec % 60); return m && s ? `${m}분 ${s}초` : m ? `${m}분` : `${s}초`; };
@@ -178,5 +178,5 @@ export function workoutSummary(w) {
     const u = { reps: '회', sec: '초', km: 'km', kg: 'kg' }[w.unit];
     return w.daily ? '오늘 몫 완료' : u ? `${num(w.amount)}${u}` : '완료';
   }
-  return `${w.items?.length ? `${w.items.join(' · ')} · ` : ''}${w.unit === 'km' ? `${num(w.amount)}km` : clock(w.amount)} · 강도 ${w.intensity || INTENSITY_MID}`;
+  return `${w.items?.length ? `${w.items.join(' · ')} · ` : ''}${w.unit === 'km' ? `${num(w.amount)}km` : w.unit === 'reps' ? `${num(w.amount)}회` : clock(w.amount)} · 강도 ${w.intensity || INTENSITY_MID}`;
 }
