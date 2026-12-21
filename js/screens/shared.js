@@ -6,6 +6,7 @@ import { esc, on, avatar } from '../ui/dom.js';
 import { todayKST, addDays, backfillChoices, canRecordOn, labelOf, recordDate } from '../core/dates.js';
 import { describe, goalText, dailyAmount, fmtAmount, categoryOf, WORKOUT_KINDS, workoutKind, intensityColor, INTENSITY_MAX, INTENSITY_MID, itemsFor, MAX_ITEMS } from '../core/catalog.js';
 import { prepare, MAX_PHOTOS } from '../ui/image.js';
+import { cropImage } from '../ui/cropper.js';
 import { createMyExercises } from '../core/myex.js';
 
 // 기록하기의 '내가 추가한 운동': 여기서 추가한 것 + 챌린지에서 추가한 같은 종류의 운동
@@ -73,7 +74,7 @@ export async function openRecord({ partId = null, date = null } = {}) {
   let level = INTENSITY_MID;
   let picked = [];   // 세부 종목(챌린지 종목 목록과 같음), 여러 개
   let memo = '';
-  const photos = [];   // { blob, url }
+  const photos = [];   // { file, crop, blob, url }
 
   const body = document.createElement('div');
   body.className = 'rec';
@@ -114,7 +115,7 @@ export async function openRecord({ partId = null, date = null } = {}) {
           <div class="rec-level-head"><span>강도</span><b style="color:${intensityColor(level).replace(/[\d.]+\)$/, '1)')}">${level}</b><span class="faint">/ ${INTENSITY_MAX} · ${levelWord(level)}</span></div>
           <div class="rec-level-bar">${Array.from({ length: INTENSITY_MAX }, (_, i) => i + 1).map(n => `<button role="radio" aria-checked="${n === level}" aria-label="강도 ${n}" data-level="${n}" class="${n <= level ? 'fill' : ''} ${n === level ? 'on' : ''}" style="--lv:${intensityColor(n)}">${n}</button>`).join('')}</div>
           <div class="rec-level-ends"><span>쉬움</span><span>한계</span></div></div>
-        <div class="rec-photos">${photos.map((p, i) => `<button class="thumb" data-rm="${i}" aria-label="사진 빼기"><img src="${p.url}" alt=""><i>✕</i></button>`).join('')}
+        <div class="rec-photos">${photos.map((p, i) => `<div class="thumb press" data-recedit="${i}" role="button" aria-label="사진 ${i + 1} 다시 맞추기"><img src="${p.url}" alt=""><span class="crop-hint">맞추기</span><button type="button" data-rm="${i}" aria-label="사진 빼기">✕</button></div>`).join('')}
           ${photos.length < MAX_PHOTOS ? '<label class="add-photo press" aria-label="사진 추가">📷<input type="file" accept="image/*" multiple hidden></label>' : ''}</div>`}
       <input class="input" name="memo" maxlength="${kind === 'challenge' ? 80 : 200}" placeholder="한 줄 메모 (선택) · 예: 고려 5번, 발목 조심" value="${esc(memo)}" style="margin:12px 0">
       <button class="btn primary block" data-act="save" ${(kind === 'challenge' && (!x || done)) ? 'disabled' : ''}>저장</button>
@@ -168,12 +169,31 @@ export async function openRecord({ partId = null, date = null } = {}) {
   on(body, '[data-part]', 'click', (e, b) => { keep(); curPart = b.dataset.part; amount = ''; paint(); });
   on(body, '[data-level]', 'click', (e, b) => { keep(); level = Number(b.dataset.level); paint(); });
   on(body, '[data-add]', 'click', (e, b) => { const i = body.querySelector('[name=amount]'); i.value = Math.round(((Number(i.value) || 0) + Number(b.dataset.add)) * 10) / 10; spring(i, {}, { transform: t => `scale(${1.04 - 0.04 * t})` }); });
-  on(body, '[data-rm]', 'click', (e, b) => { keep(); const [p] = photos.splice(Number(b.dataset.rm), 1); URL.revokeObjectURL(p.url); paint(); });
+  on(body, '[data-rm]', 'click', (e, b) => { e.stopPropagation(); keep(); const [p] = photos.splice(Number(b.dataset.rm), 1); URL.revokeObjectURL(p.url); paint(); });
+  // 사진: 고르면 하나씩 '사진 맞추기'(자르기) 화면을 거친다. 올린 뒤에도 눌러서 다시 맞출 수 있다.
+  on(body, '[data-recedit]', 'click', async (e, b) => {
+    if (e.target.closest('[data-rm]')) return;
+    const p = photos[Number(b.dataset.recedit)];
+    if (!p) return;
+    keep();
+    const crop = await cropImage(p.file, { prev: p.crop });
+    if (!crop) return;
+    try {
+      const blob = await prepare(p.file, crop.rect);
+      URL.revokeObjectURL(p.url);
+      Object.assign(p, { crop, blob, url: URL.createObjectURL(blob) });
+      paint();
+    } catch { toast('이 사진은 쓸 수 없어요'); }
+  });
   body.addEventListener('change', async e => {
     if (e.target.type !== 'file') return;
     keep();
-    for (const f of [...e.target.files].slice(0, MAX_PHOTOS - photos.length)) {
-      try { const blob = await prepare(f); photos.push({ blob, url: URL.createObjectURL(blob) }); } catch { toast('사진을 열지 못했어요'); }
+    const files = [...e.target.files].slice(0, MAX_PHOTOS - photos.length);
+    e.target.value = '';
+    for (const [i, f] of files.entries()) {
+      const crop = await cropImage(f, { step: files.length > 1 ? `${i + 1}/${files.length}` : '' });
+      if (!crop) continue;   // ✕ = 이 사진은 빼기
+      try { const blob = await prepare(f, crop.rect); photos.push({ file: f, crop, blob, url: URL.createObjectURL(blob) }); } catch { toast('사진을 열지 못했어요'); }
     }
     paint();
   });
