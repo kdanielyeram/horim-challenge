@@ -23,3 +23,29 @@ export async function prepare(file, rect = null, max = MAX_SIDE) {
   bmp.close?.();
   return new Promise((res, rej) => canvas.toBlob(b => (b ? res(b) : rej(new Error('사진을 처리하지 못했어요'))), 'image/jpeg', QUALITY));
 }
+
+// ── 고효율(HEIC/HEIF) 사진: 갤럭시 '고효율 사진' 등. 크롬은 직접 못 열어서 일반 사진(JPG)으로 바꿔 준다.
+const HEIC_BRANDS = new Set(['heic', 'heix', 'hevc', 'hevx', 'heim', 'heis', 'mif1', 'msf1']);
+export async function isHeic(file) {
+  const b = new Uint8Array(await file.slice(4, 12).arrayBuffer());
+  if (b.length < 8) return false;
+  const s = String.fromCharCode(...b);
+  return s.startsWith('ftyp') && HEIC_BRANDS.has(s.slice(4));
+}
+
+const canDecode = file => createImageBitmap(file).then(b => { b.close?.(); return true; }, () => false);
+
+// 브라우저가 열 수 있는 사진으로: 보통 사진은 그대로, 못 여는 HEIC 만 바꾼다(변환기는 이때 처음 내려받음).
+// onConvert: 바꾸기 시작할 때 한 번(몇 초 걸리니 안내용)
+export async function readable(file, onConvert) {
+  if (!(await isHeic(file))) return file;
+  if (typeof createImageBitmap === 'function' && await canDecode(file)) return file;   // 아이폰 사파리는 직접 연다
+  onConvert?.();
+  try {
+    const { heicTo } = await import('../../vendor/heic-to.js');
+    const blob = await heicTo({ blob: file, type: 'image/jpeg', quality: 0.92 });
+    return new File([blob], `${(file.name || 'photo').replace(/\.[^.]+$/, '')}.jpg`, { type: 'image/jpeg' });
+  } catch {
+    throw new Error('이 사진은 열 수 없어요');
+  }
+}

@@ -5,7 +5,7 @@ import { sheet, stamp, toast, spring, shake, busy, drawCheck } from '../ui/motio
 import { esc, on, avatar } from '../ui/dom.js';
 import { todayKST, addDays, backfillChoices, canRecordOn, labelOf, recordDate } from '../core/dates.js';
 import { describe, goalText, dailyAmount, fmtAmount, categoryOf, WORKOUT_KINDS, workoutKind, intensityColor, INTENSITY_MAX, INTENSITY_MID, itemsFor, MAX_ITEMS } from '../core/catalog.js';
-import { prepare, MAX_PHOTOS } from '../ui/image.js';
+import { prepare, readable, MAX_PHOTOS } from '../ui/image.js';
 import { cropImage } from '../ui/cropper.js';
 import { createMyExercises } from '../core/myex.js';
 
@@ -190,7 +190,8 @@ export async function openRecord({ partId = null, date = null } = {}) {
     keep();
     const files = [...e.target.files].slice(0, MAX_PHOTOS - photos.length);
     e.target.value = '';
-    for (const [i, f] of files.entries()) {
+    for (let [i, f] of files.entries()) {
+      try { f = await readable(f, () => toast('고효율 사진을 바꾸는 중이에요…', 2500)); } catch (er) { toast(er.message); continue; }
       const crop = await cropImage(f, { step: files.length > 1 ? `${i + 1}/${files.length}` : '' });
       if (!crop) continue;   // ✕ = 이 사진은 빼기
       try { const blob = await prepare(f, crop.rect); photos.push({ file: f, crop, blob, url: URL.createObjectURL(blob) }); } catch { toast('사진을 열지 못했어요'); }

@@ -11,7 +11,7 @@ import { state, refreshMe, isCoach } from '../state.js';
 import { changed, segControl } from './shared.js';
 import { enterApp } from './onboarding.js';
 import { cropImage } from '../ui/cropper.js';
-import { prepare } from '../ui/image.js';
+import { prepare, readable } from '../ui/image.js';
 import { openFeedback, openFeedbackInbox, INSTAGRAM } from './feedback.js';
 
 // 앱 점검: 뒤로 가기 문제를 원격으로 찾기 위한 화면(캡처해서 보내 주면 된다)
@@ -136,9 +136,10 @@ export function registerSettings() {
         } catch (er) { toast(er.message || '사진을 저장하지 못했어요'); }
       };
       el.querySelectorAll('[data-pick]').forEach(inp => inp.addEventListener('change', async () => {
-        const f = inp.files?.[0];
+        let f = inp.files?.[0];
         inp.value = '';
         if (!f) return;
+        try { f = await readable(f, () => toast('고효율 사진을 바꾸는 중이에요…', 2500)); } catch (er) { return toast(er.message); }
         const crop = await cropImage(f, { round: true });
         if (!crop) return;
         let blob;

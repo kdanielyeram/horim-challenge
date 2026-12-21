@@ -5,7 +5,7 @@ import { router } from '../ui/router.js';
 import { sheet, toast, confirm, pop, stagger, overlay, burst, reduced } from '../ui/motion.js';
 import { esc, on, avatar, header, emptyState, el as h } from '../ui/dom.js';
 import { draft } from '../ui/draft.js';
-import { prepare, MAX_PHOTOS } from '../ui/image.js';
+import { prepare, readable, MAX_PHOTOS } from '../ui/image.js';
 import { cropImage } from '../ui/cropper.js';
 import { relTime } from '../core/dates.js';
 import { state, isCoach } from '../state.js';
@@ -259,7 +259,8 @@ export function registerCommunity() {
           if (!ok) return;
           localStorage.setItem(CONSENT_KEY, '1');
         }
-        for (const [i, f] of picked.entries()) {
+        for (let [i, f] of picked.entries()) {
+          try { f = await readable(f, () => toast('고효율 사진을 바꾸는 중이에요…', 2500)); } catch (er) { toast(er.message); continue; }
           const crop = await cropImage(f, { step: picked.length > 1 ? `${i + 1}/${picked.length}` : '' });
           if (!crop) continue;
           try { const blob = await prepare(f, crop.rect); files.push({ file: f, crop, blob, url: URL.createObjectURL(blob) }); } catch { toast('이 사진은 올릴 수 없어요'); }
