@@ -12,6 +12,7 @@ import { streakOf, activeDatesByMember, seedFor } from '../core/scoring.js';
 import { state } from '../state.js';
 import { bus, catIcon, progressHTML, lastDay, isActiveOn } from './shared.js';
 import { openViewer } from './community.js';
+import { draft } from '../ui/draft.js';
 
 const GUEST_MAX = 100;
 const CONSENT_KEY = 'horim:photo-consent-seen';
@@ -50,25 +51,46 @@ function guestHTML(g) {
 }
 
 // ── 한 줄 남기기 시트: 100자 + 사진 한 장(사진 맞추기 거침)
+let writing = false;   // 한 줄 남기기 창은 한 번에 하나만(복원 경로가 둘이어도 겹쳐 열리지 않게)
 function openWrite(member, onDone) {
-  let photo = null;   // { blob, url }
+  if (writing) return;
+  writing = true;
+  let photo = null;   // { file, crop, blob, url }
+  const key = `guest:${member.id}`;   // 쓰던 한 줄은 사람마다 따로 보관
+  let finished = false;
   const body = document.createElement('div');
   body.innerHTML = `<p class="small muted" style="margin-bottom:10px">${esc(member.nickname)}님에게 하고 싶은 말을 남겨요. 프로필에 보여요.</p>
     <textarea class="input pf-ta" maxlength="${GUEST_MAX}" rows="3" placeholder="예: 오늘 턴차기 진짜 멋졌어! 내일도 같이 하자 🔥"></textarea>
     <div class="row between" style="margin-top:6px"><div class="pf-ph-slot"></div><span class="tiny faint pf-count">0/${GUEST_MAX}</span></div>
     <button class="btn primary block" data-act="send" style="margin-top:14px">남기기</button>`;
-  const s = sheet({ title: '✍️ 한 줄 남기기', content: body });
   const ta = body.querySelector('textarea');
+  const hasContent = () => !!(ta.value.trim() || photo);
+  const s = sheet({ title: '✍️ 한 줄 남기기', content: body, onClose: () => {
+    writing = false;
+    draft.closed(openTok);
+    if (!finished && hasContent()) toast('쓰던 한 줄은 저장해 뒀어요. 다시 열면 이어서 쓸 수 있어요');
+  } });
+  const openTok = draft.opened({ type: 'guest', id: member.id, key });
+  const persist = () => {
+    if (finished) return;
+    if (hasContent()) draft.set(key, { t: ta.value, at: Date.now() }); else draft.clear(key);
+    if (photo) draft.putFiles(key, [{ file: photo.file, crop: photo.crop, blob: photo.blob }]); else draft.putFiles(key, []);
+  };
   const slot = body.querySelector('.pf-ph-slot');
   const paintPhoto = () => {
     slot.innerHTML = photo
       ? `<div class="thumb"><img src="${photo.url}" alt=""><button type="button" data-rmph aria-label="사진 빼기">✕</button></div>`
       : '<label class="add-photo press pf-add" aria-label="사진 넣기">📷<input type="file" accept="image/*" hidden></label>';
   };
+  const count = () => { body.querySelector('.pf-count').textContent = `${ta.value.length}/${GUEST_MAX}`; };
+  const saved = draft.get(key);
+  if (saved?.t) { ta.value = saved.t.slice(0, GUEST_MAX); count(); }
+  draft.getFiles(key).then(([it]) => { if (it?.blob && !photo) { photo = { ...it, url: URL.createObjectURL(it.blob) }; paintPhoto(); } });
+  if (saved) toast('쓰던 한 줄을 불러왔어요');
   paintPhoto();
-  ta.addEventListener('input', () => { body.querySelector('.pf-count').textContent = `${ta.value.length}/${GUEST_MAX}`; });
+  ta.addEventListener('input', () => { count(); persist(); });
   setTimeout(() => ta.focus(), 300);
-  on(body, '[data-rmph]', 'click', () => { URL.revokeObjectURL(photo.url); photo = null; paintPhoto(); });
+  on(body, '[data-rmph]', 'click', () => { URL.revokeObjectURL(photo.url); photo = null; paintPhoto(); persist(); });
   body.addEventListener('change', async e => {
     if (e.target.type !== 'file') return;
     let f = e.target.files?.[0];
@@ -82,7 +104,7 @@ function openWrite(member, onDone) {
     try { f = await readable(f, () => toast('고효율 사진을 바꾸는 중이에요…', 2500)); } catch (er) { return toast(er.message); }
     const crop = await cropImage(f);
     if (!crop) return;
-    try { const blob = await prepare(f, crop.rect); photo = { blob, url: URL.createObjectURL(blob) }; paintPhoto(); } catch { toast('이 사진은 쓸 수 없어요'); }
+    try { const blob = await prepare(f, crop.rect); photo = { file: f, crop, blob, url: URL.createObjectURL(blob) }; paintPhoto(); persist(); } catch { toast('이 사진은 쓸 수 없어요'); }
   });
   on(body, '[data-act=send]', 'click', async (e, btn) => {
     const text = ta.value.trim();
@@ -90,6 +112,8 @@ function openWrite(member, onDone) {
     try {
       busy(btn);
       await api.profiles.write(member.id, { text, photo: photo?.blob || null });
+      finished = true;
+      draft.clear(key);
       if (photo) URL.revokeObjectURL(photo.url);
       s.close();
       toast(`${member.nickname}님에게 남겼어요 ✍️`);
@@ -100,14 +124,23 @@ function openWrite(member, onDone) {
 
 export function registerProfile() {
   linkProfiles();
+  // 이미 그 프로필이 떠 있으면(새로고침으로 화면이 복원됨) 같은 화면에서 열고, 아니면 프로필로 가서 연다
+  draft.onResume('guest', ({ id }) => {
+    const top = router.current().stack.at(-1);
+    if (top?.id === 'profile' && top.params?.id === id) dispatchEvent(new CustomEvent('horim:guest-write', { detail: id }));
+    else router.go('profile', { id, write: true });
+  });
   router.register('profile', {
     tabbar: false,
-    render(el, { id }) {
+    render(el, { id, write }) {
       const self = id === state.me?.id;
       el.innerHTML = `${header({ title: self ? '내 프로필' : '프로필', back: true })}<div class="pf"></div>`;
       el.querySelector('[data-act=back]').onclick = () => router.back();
       const root = el.querySelector('.pf');
       let prof = null;
+      // 화면이 아직 불러오는 중이면 다 불러온 뒤에 연다
+      const onResumeWrite = e => { if (e.detail !== id) return; if (!prof) { write = true; return; } if (!prof.pending) openWrite(prof.member, refresh); };
+      addEventListener('horim:guest-write', onResumeWrite);
       let cheering = false;
 
       const paint = (r, mine, posts) => {
@@ -170,6 +203,7 @@ export function registerProfile() {
           ]);
           prof = p;
           paint(r, mine, posts);
+          if (write && !self && !p.pending && draft.has(`guest:${id}`)) { write = false; openWrite(p.member, refresh); }   // 앱이 꺼졌다 켜지면 쓰던 한 줄 다시 열기
         } catch (e) {
           if (!prof) { root.innerHTML = emptyState(e.message || '프로필을 불러오지 못했어요'); return; }
           toast(navigator.onLine === false ? '인터넷 연결을 확인해 주세요' : e.message);
@@ -211,7 +245,7 @@ export function registerProfile() {
       on(el, '[data-part]', 'click', (e, b) => router.go('challenge-detail', { partId: b.dataset.part }));
       bus.addEventListener('changed', refresh);
       refresh();
-      return { refresh, cleanup: () => bus.removeEventListener('changed', refresh) };
+      return { refresh, cleanup: () => { bus.removeEventListener('changed', refresh); removeEventListener('horim:guest-write', onResumeWrite); } };
     },
   });
 }

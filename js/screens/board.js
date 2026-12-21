@@ -9,6 +9,7 @@ import { NOTICE_KINDS, goalText, fmtAmount } from '../core/catalog.js';
 import { leaderboard, streakOf, activeDatesByMember, seedFor, progressOf } from '../core/scoring.js';
 import { state, isCoach } from '../state.js';
 import { bus, changed, catIcon, progressHTML, lastDay } from './shared.js';
+import { draft } from '../ui/draft.js';
 
 // ── 읽은 공지 (이 폰에만 기억, 서버에 보내지 않음)
 const READ_KEY = 'horim:notice-read';
@@ -115,7 +116,7 @@ export function registerBoard() {
     render(el) {
       let kind = '공지';
       el.innerHTML = `${header({ title: '공지 올리기', back: true })}
-        <form onsubmit="return false">
+        <form onsubmit="return false"><input type="hidden" name="kind" value="">
           <div class="field"><span>종류</span><div class="chips">${NOTICE_KINDS.map(k => `<button type="button" class="chip ${k === kind ? 'on' : ''}" data-kind="${k}">${k}</button>`).join('')}</div></div>
           <label class="field"><span>제목 (선택, 40자)</span><input class="input" name="title" maxlength="40" placeholder="예: 토요일 승급심사 특강"></label>
           <label class="field"><span>내용</span><textarea class="input" name="text" maxlength="1000" rows="7" placeholder="회원들에게 알릴 내용을 적어 주세요"></textarea></label>
@@ -123,8 +124,12 @@ export function registerBoard() {
           <p class="err-text"></p>
           <button class="btn primary block" data-act="save">올리기</button></form>`;
       el.querySelector('[data-act=back]').onclick = () => router.back();
-      el.querySelector('form').addEventListener('input', () => router.markDirty(true, { saved: false }));
-      on(el, '[data-kind]', 'click', (e, b) => { kind = b.dataset.kind; el.querySelectorAll('[data-kind]').forEach(c => c.classList.toggle('on', c === b)); });
+      const form = el.querySelector('form');
+      const pickKind = k => { kind = NOTICE_KINDS.includes(k) ? k : '공지'; form.elements.kind.value = kind === '공지' ? '' : kind; el.querySelectorAll('[data-kind]').forEach(c => c.classList.toggle('on', c.dataset.kind === kind)); };
+      // 쓰던 공지는 임시 저장(종류는 고르기만 해선 '쓴 것'으로 치지 않는다)
+      const d = draft.bind(form, 'notice', () => router.markDirty(!!(form.elements.title.value.trim() || form.elements.text.value.trim() || form.elements.pin.checked)));
+      if (d.restored) { pickKind(form.elements.kind.value || '공지'); toast('쓰던 공지를 불러왔어요'); }
+      on(el, '[data-kind]', 'click', (e, b) => { pickKind(b.dataset.kind); d.save(); });
       const save = el.querySelector('[data-act=save]');
       save.onclick = async () => {
         const f = n => el.querySelector(`[name=${n}]`);
@@ -132,6 +137,7 @@ export function registerBoard() {
         save.disabled = true;
         try {
           await api.notices.create({ title: f('title').value, text: f('text').value, category: kind, pinned: f('pin').checked });
+          draft.clear('notice');
           router.markDirty(false);
           toast('공지를 올렸어요');
           changed();

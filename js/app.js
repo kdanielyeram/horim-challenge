@@ -5,6 +5,7 @@ import { registerOnboarding, rootFor } from './screens/onboarding.js';
 import { refreshMe } from './state.js';
 import { registerScreens } from './screens/index.js';
 import { changed } from './screens/shared.js';
+import { draft } from './ui/draft.js';
 import { showOffline } from './ui/offline.js';
 import { syncBarColor, watchBarColor } from './ui/theme.js';
 import { setupPullToRefresh } from './ui/pull.js';
@@ -55,6 +56,8 @@ if (!offline) {
   try { [me] = await Promise.all([refreshMe(), held]); } catch { offline = true; }
 } else await held;
 if (offline) showOffline(); else router.start(rootFor(me));
+// 쓰던 팝업이 열린 채 앱이 꺼졌으면(홈 버튼 뒤 정리됨 등) 그 팝업을 다시 열어 이어 쓰게 한다
+if (!offline && me?.status === 'approved') setTimeout(() => draft.resume(), splash ? 300 : 450);
 api.onRemoteChange?.(() => { if (document.visibilityState === 'visible') changed(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') changed(); });
 if (splash) {

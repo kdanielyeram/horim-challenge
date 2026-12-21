@@ -493,3 +493,4 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 .pf .ms-stats { border-bottom: 0; }
 .pf-guest > .pf-link, .comment > .pf-link { align-self: flex-start; }
 .pf-actions .pf-pending { grid-column: 1 / -1; text-align: center; line-height: 1.5; }
+.draft-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 12px; margin-bottom:10px; border-radius:12px; background: var(--surface-2); color: var(--text-2); font-size:13px; }

@@ -1,5 +1,8 @@
 // 작성 중 자동 임시저장. 폼 안의 [name] 입력값을 localStorage 에 둔다.
 const K = key => `horim:draft:${key}`;
+const OPEN = 'horim:draft-open';
+const RESUME_MS = 12 * 3600e3;
+const resumers = {};
 
 export const draft = {
   get(key) { try { return JSON.parse(localStorage.getItem(K(key))); } catch { return null; } },
@@ -12,6 +15,27 @@ export const draft = {
   },
   async getFiles(key) {
     try { return (await idb('readonly', st => st.get(key))) || []; } catch { return []; }
+  },
+  // 팝업이 열린 채 앱이 꺼지면(홈 버튼 뒤 폰이 앱을 정리 · 실수로 닫음) 다음에 켤 때 그 팝업을 다시 연다.
+  // 사람이 직접 닫은 팝업, 아무것도 안 쓴 팝업, 12시간 지난 팝업은 다시 열지 않는다.
+  onResume(type, fn) { resumers[type] = fn; },
+  // opened 는 표를 돌려준다. closed(표)는 자기 표일 때만 지운다(닫히는 팝업이 방금 다시 연 팝업의 표시를 지우지 않게).
+  opened(spec) {
+    const tok = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    try { localStorage.setItem(OPEN, JSON.stringify({ ...spec, at: Date.now(), tok })); } catch { /* 괜찮다 */ }
+    return tok;
+  },
+  closed(tok) {
+    try { if (JSON.parse(localStorage.getItem(OPEN))?.tok !== tok) return; } catch { /* 깨졌으면 지운다 */ }
+    localStorage.removeItem(OPEN);
+  },
+  resume() {
+    let spec = null;
+    try { spec = JSON.parse(localStorage.getItem(OPEN)); } catch { /* 깨졌으면 무시 */ }
+    localStorage.removeItem(OPEN);
+    if (!spec || !resumers[spec.type] || !draft.has(spec.key) || Date.now() - spec.at > RESUME_MS) return false;
+    resumers[spec.type](spec);
+    return true;
   },
   // 폼을 묶는다. onDirty(bool) 은 내용이 생겼는지 알려준다.
   bind(form, key, onDirty) {

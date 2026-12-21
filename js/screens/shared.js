@@ -8,6 +8,7 @@ import { describe, goalText, dailyAmount, fmtAmount, categoryOf, WORKOUT_KINDS, 
 import { prepare, readable, MAX_PHOTOS } from '../ui/image.js';
 import { cropImage } from '../ui/cropper.js';
 import { createMyExercises } from '../core/myex.js';
+import { draft } from '../ui/draft.js';
 
 // 기록하기의 '내가 추가한 운동': 여기서 추가한 것 + 챌린지에서 추가한 같은 종류의 운동
 const MY_FROM_CHALLENGE = { fitness: ['body', 'gym'], etc: ['wod'], run: ['wod'], kick: ['tkd'], poomsae: ['tkd'], kyorugi: ['tkd'] };
@@ -76,6 +77,26 @@ export async function openRecord({ partId = null, date = null } = {}) {
   let memo = '';
   const photos = [];   // { file, crop, blob, url }
 
+  // 쓰던 기록 이어 쓰기: 팝업을 실수로 내리거나 앱이 꺼져도 적던 값·사진을 이 폰에 보관한다(3일까지)
+  const RKEY = 'record';
+  const saved = draft.get(RKEY);
+  let restored = !!saved && (!partId || saved.curPart === partId) && (!date || saved.curDate === date) && Date.now() - (saved.at || 0) < 3 * 864e5;
+  if (restored) {
+    if (saved.kind === 'challenge' || workoutKind(saved.kind)) kind = saved.kind;
+    if (saved.curPart) curPart = saved.curPart;
+    if (choices.some(c => c.key === saved.curDate)) curDate = saved.curDate;
+    amount = saved.amount || ''; mins = saved.mins || ''; secs = saved.secs || '';
+    level = Number(saved.level) || INTENSITY_MID; picked = Array.isArray(saved.picked) ? saved.picked : []; memo = saved.memo || '';
+  }
+  let finished = false, touched = false;
+  const hasContent = () => !!(String(amount).trim() || String(mins).trim() || String(secs).trim() || memo.trim() || picked.length || photos.length);
+  const persist = () => {
+    if (finished) return;
+    if (hasContent()) draft.set(RKEY, { kind, curPart, curDate, amount, mins, secs, level, picked, memo, at: Date.now() });
+    else if (touched) draft.clear(RKEY);   // 다 지웠으면 보관도 지운다(손대기 전엔 남의 보관을 건드리지 않는다)
+  };
+  const savePhotos = () => { if (!finished) draft.putFiles(RKEY, photos.map(({ file, crop, blob }) => ({ file, crop, blob }))); };
+
   const body = document.createElement('div');
   body.className = 'rec';
   const paint = () => {
@@ -86,7 +107,7 @@ export async function openRecord({ partId = null, date = null } = {}) {
     const done = x && x.ch.mode === 'daily' && doneOn(x, curDate);
     const k = workoutKind(kind);
     const tiles = [...(avail.length ? [{ key: 'challenge', icon: '🔥', label: '챌린지' }] : []), ...WORKOUT_KINDS];
-    body.innerHTML = `
+    body.innerHTML = `${restored ? '<div class="draft-bar"><span>📝 쓰던 기록을 불러왔어요</span><button class="link small" data-act="draft-new">새로 쓰기</button></div>' : ''}
       <div class="chips scroll rec-dates" data-nodrag>${choices.map(c => `<button class="chip ${c.key === curDate ? 'on' : ''}" data-date="${c.key}">${c.label}</button>`).join('')}</div>
       <div class="rec-kinds">${tiles.map(t => `<button class="rec-kind press ${t.key === kind ? 'on' : ''}" data-kind="${t.key}"><span class="em">${t.icon}</span>${t.label}</button>`).join('')}</div>
       ${kind === 'challenge' ? `
@@ -128,7 +149,22 @@ export async function openRecord({ partId = null, date = null } = {}) {
     const m = body.querySelector('[name=memo]'); if (m) memo = m.value;
   };
   paint();
-  const s = sheet({ title: '기록하기', content: body, tall: false });
+  const s = sheet({ title: '기록하기', content: body, tall: false, onClose: () => {
+    draft.closed(openTok);
+    if (!finished && hasContent()) toast('쓰던 기록은 저장해 뒀어요. 다시 열면 이어서 쓸 수 있어요');
+  } });
+  const openTok = draft.opened({ type: 'record', key: RKEY });
+  if (restored) draft.getFiles(RKEY).then(items => {
+    if (photos.length) return;
+    for (const it of items.slice(0, MAX_PHOTOS)) if (it.blob) photos.push({ ...it, url: URL.createObjectURL(it.blob) });
+    if (photos.length) { keep(); paint(); }
+  });
+  on(body, '[data-act=draft-new]', 'click', () => {
+    photos.splice(0).forEach(p => URL.revokeObjectURL(p.url));
+    amount = mins = secs = memo = ''; picked = []; level = INTENSITY_MID; restored = false;
+    draft.clear(RKEY);
+    paint();
+  });
   on(body, '[data-date]', 'click', (e, b) => { keep(); curDate = b.dataset.date; paint(); });
   on(body, '[data-kind]', 'click', (e, b) => { keep(); if (b.dataset.kind !== kind) { amount = ''; picked = []; } kind = b.dataset.kind; paint(); });
   on(body, '[data-act=rec-add]', 'click', () => { const r = body.querySelector('.rec-new'); r.classList.remove('hidden'); r.querySelector('input').focus(); });
@@ -169,7 +205,7 @@ export async function openRecord({ partId = null, date = null } = {}) {
   on(body, '[data-part]', 'click', (e, b) => { keep(); curPart = b.dataset.part; amount = ''; paint(); });
   on(body, '[data-level]', 'click', (e, b) => { keep(); level = Number(b.dataset.level); paint(); });
   on(body, '[data-add]', 'click', (e, b) => { const i = body.querySelector('[name=amount]'); i.value = Math.round(((Number(i.value) || 0) + Number(b.dataset.add)) * 10) / 10; spring(i, {}, { transform: t => `scale(${1.04 - 0.04 * t})` }); });
-  on(body, '[data-rm]', 'click', (e, b) => { e.stopPropagation(); keep(); const [p] = photos.splice(Number(b.dataset.rm), 1); URL.revokeObjectURL(p.url); paint(); });
+  on(body, '[data-rm]', 'click', (e, b) => { e.stopPropagation(); keep(); const [p] = photos.splice(Number(b.dataset.rm), 1); URL.revokeObjectURL(p.url); paint(); savePhotos(); });
   // 사진: 고르면 하나씩 '사진 맞추기'(자르기) 화면을 거친다. 올린 뒤에도 눌러서 다시 맞출 수 있다.
   on(body, '[data-recedit]', 'click', async (e, b) => {
     if (e.target.closest('[data-rm]')) return;
@@ -182,7 +218,7 @@ export async function openRecord({ partId = null, date = null } = {}) {
       const blob = await prepare(p.file, crop.rect);
       URL.revokeObjectURL(p.url);
       Object.assign(p, { crop, blob, url: URL.createObjectURL(blob) });
-      paint();
+      paint(); savePhotos();
     } catch { toast('이 사진은 쓸 수 없어요'); }
   });
   body.addEventListener('change', async e => {
@@ -196,7 +232,7 @@ export async function openRecord({ partId = null, date = null } = {}) {
       if (!crop) continue;   // ✕ = 이 사진은 빼기
       try { const blob = await prepare(f, crop.rect); photos.push({ file: f, crop, blob, url: URL.createObjectURL(blob) }); } catch { toast('사진을 열지 못했어요'); }
     }
-    paint();
+    paint(); savePhotos();
   });
   on(body, '[data-act=save]', 'click', async (e, btn) => {
     keep();
@@ -213,6 +249,8 @@ export async function openRecord({ partId = null, date = null } = {}) {
         await api.workouts.log({ kind, items: picked, amount: value, intensity: level, memo, photos: photos.map(p => p.blob), date: day });
         localStorage.setItem(LAST_KIND, kind);
       }
+      finished = true;
+      draft.clear(RKEY);
       drawCheck(btn, '기록했어요');
       changed();
       setTimeout(() => { s.close(); toast('커뮤니티에 올라갔어요'); }, 750);
@@ -222,8 +260,14 @@ export async function openRecord({ partId = null, date = null } = {}) {
       toast(err.message);
     }
   });
+  // 무엇을 누르든 적든, 처리가 끝난 뒤 지금 상태를 보관한다
+  const after = () => { touched = true; setTimeout(() => { keep(); persist(); }, 0); };
+  body.addEventListener('click', after);
+  body.addEventListener('input', after);
+  body.addEventListener('change', after);
   return s;
 }
+draft.onResume('record', () => openRecord());
 
 // ── 받은 챌린지 수락 시트
 export function openInvite(x, onDone) {

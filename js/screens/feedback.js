@@ -3,6 +3,7 @@ import { api } from '../data/api.js';
 import { sheet, toast, confirm, shake, busy, drawCheck } from '../ui/motion.js';
 import { esc, on, avatar, emptyState } from '../ui/dom.js';
 import { relTime } from '../core/dates.js';
+import { draft } from '../ui/draft.js';
 
 export const INSTAGRAM = 'https://www.instagram.com/horim_taekwondo/';
 
@@ -12,19 +13,30 @@ export function openFeedback() {
     <textarea class="input" name="fb" maxlength="1000" placeholder="예: 기록할 때 줄넘기도 고를 수 있으면 좋겠어요" style="min-height:130px"></textarea>
     <button class="btn primary block" data-act="send" style="margin-top:12px">보내기</button>
     <a class="btn ghost block" href="${INSTAGRAM}" target="_blank" rel="noopener" style="margin-top:8px">📷 인스타그램 DM으로 보내기</a>`;
-  const s = sheet({ title: '💌 피드백 보내기', content: body });
+  const box = body.querySelector('[name=fb]');
+  let finished = false;
+  const s = sheet({ title: '💌 피드백 보내기', content: body, onClose: () => {
+    draft.closed(openTok);
+    if (!finished && box.value.trim()) toast('쓰던 피드백은 저장해 뒀어요. 다시 열면 이어서 쓸 수 있어요');
+  } });
+  const openTok = draft.opened({ type: 'feedback', key: 'feedback' });
+  const saved = draft.get('feedback');
+  if (saved?.t) { box.value = saved.t; toast('쓰던 피드백을 불러왔어요'); }
+  box.addEventListener('input', () => { if (finished) return; if (box.value.trim()) draft.set('feedback', { t: box.value }); else draft.clear('feedback'); });
   on(body, '[data-act=send]', 'click', async (e, btn) => {
-    const box = body.querySelector('[name=fb]');
     if (!box.value.trim()) { shake(box); toast('내용을 적어 주세요'); return; }
     busy(btn);
     try {
       await api.feedback.send(box.value);
+      finished = true;
+      draft.clear('feedback');
       drawCheck(btn, '보냈어요. 고마워요!');
       setTimeout(() => s.close(), 900);
     } catch (er) { busy(btn, false); shake(btn); toast(er.message); }
   });
   return s;
 }
+draft.onResume('feedback', () => openFeedback());
 
 export async function openFeedbackInbox() {
   const body = document.createElement('div');
