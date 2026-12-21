@@ -132,6 +132,7 @@ export function registerProfile() {
             <p class="small muted">${esc(m.grade)}${m.rank ? ` · ${esc(m.rank)}` : ''}${doneToday ? ' · <b class="accent">오늘 운동 완료</b>' : ''}</p>
             <div class="pf-actions">${self
               ? '<button class="btn ghost" data-act="edit">내 정보 고치기</button><button class="btn ghost" data-act="status">내 현황 보기</button>'
+              : prof.pending ? `<p class="small muted pf-pending">🔧 응원하기 · 한 줄 남기기는 사범님이 서버 업데이트를 마치면 쓸 수 있어요</p>`
               : `<button class="btn ${prof.cheers.mine ? 'done' : 'primary'} pf-cheer" data-act="cheer" ${prof.cheers.mine ? 'aria-pressed="true"' : ''}><span class="em">🔥</span><span class="lbl">${prof.cheers.mine ? '오늘 응원했어요' : '응원하기'}</span></button>
                  <button class="btn ghost" data-act="write">✍️ 한 줄 남기기</button>`}</div>
           </section>
@@ -151,9 +152,9 @@ export function registerProfile() {
               <div style="margin-top:10px">${progressHTML(x)}</div></${shared ? 'button' : 'div'}>`;
           }).join('') : `<div class="card flat">${emptyState('진행 중인 챌린지가 없어요')}</div>`}</div>
 
-          <div class="section-title"><h2>한 줄 응원 <span class="accent-num">${prof.guest.length}</span></h2>${self ? '' : '<button class="link" data-act="write">남기기 ›</button>'}</div>
+          <div class="section-title"><h2>한 줄 응원 <span class="accent-num">${prof.guest.length}</span></h2>${self || prof.pending ? '' : '<button class="link" data-act="write">남기기 ›</button>'}</div>
           <div class="card flat pf-guests">${prof.guest.length ? prof.guest.map(guestHTML).join('')
-            : `<p class="small muted" style="padding:14px 4px">${self ? '아직 받은 한 줄이 없어요.' : `${esc(m.nickname)}님에게 첫 한 줄을 남겨 보세요!`}</p>`}</div>
+            : `<p class="small muted" style="padding:14px 4px">${prof.pending ? '서버 업데이트가 끝나면 여기에 한 줄 응원이 모여요.' : self ? '아직 받은 한 줄이 없어요.' : `${esc(m.nickname)}님에게 첫 한 줄을 남겨 보세요!`}</p>`}</div>
 
           <div class="section-title"><h2>최근 기록</h2></div>
           <div class="card flat" style="padding:4px 14px">${posts.length ? posts.map(workLine).join('') : '<p class="small muted" style="padding:10px 0">아직 기록이 없어요</p>'}</div>`;

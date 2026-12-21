@@ -18,6 +18,7 @@ function fakeClient(tables = {}, rpcs = {}) {
       maybeSingle() { q.single = true; return b; },
       then(res, rej) {
         calls.push(q);
+        if (tables[table]?.error) return Promise.resolve({ data: null, error: tables[table].error }).then(res, rej);
         let rows = (tables[table] || []).filter(r => q.filters.every(([op, c, v]) =>
           op === 'eq' ? r[c] === v : op === 'neq' ? r[c] !== v : op === 'in' ? v.includes(r[c]) : op === 'gte' ? r[c] >= v : op === 'lte' ? r[c] <= v : op === 'lt' ? r[c] < v : true));
         if (q.range) rows = rows.slice(q.range[0], q.range[1] + 1);
@@ -31,7 +32,7 @@ function fakeClient(tables = {}, rpcs = {}) {
     calls, rec,
     auth: { getSession: async () => ({ data: { session: { user: { id: 'u' } } } }), signInAnonymously: async () => ({ data: {}, error: null }) },
     from: query,
-    rpc: async (fn, args) => { calls.push({ rpc: fn, args }); const h = rpcs[fn]; if (!h) return { data: null, error: null }; try { return { data: await h(args), error: null }; } catch (e) { return { data: null, error: { message: e.message } }; } },
+    rpc: async (fn, args) => { calls.push({ rpc: fn, args }); const h = rpcs[fn]; if (!h) return { data: null, error: null }; try { return { data: await h(args), error: null }; } catch (e) { return { data: null, error: { message: e.message, code: e.code } }; } },
     storage: { from: () => ({
       upload: async (path) => { rec.uploaded.push(path); return { error: null }; },
       remove: async (paths) => { rec.removed.push(...paths); return { error: null }; },
@@ -222,4 +223,17 @@ test('profile: a member\'s recent records come from their own posts only', async
   const api = await createSupa({ client: c });
   const list = await api.posts.byMember('m2');
   assert.deepEqual(list.map(p => p.id), ['a']);
+});
+
+test('profile before the server update: the profile still opens, cheer/write say the coach must update', async () => {
+  const gone = t => ({ error: { code: 'PGRST205', message: `Could not find the table 'public.${t}' in the schema cache` } });
+  const noFn = () => { const e = new Error('Could not find the function public.cheer_member(target) in the schema cache'); e.code = 'PGRST202'; throw e; };
+  const c = fakeClient({ members: MEM, profile_cheers: gone('profile_cheers'), guestbook: gone('guestbook') }, { me: () => ME, cheer_member: noFn });
+  const api = await createSupa({ client: c });
+  const p = await api.profiles.get('m2');
+  assert.equal(p.member.nickname, '민준');
+  assert.equal(p.pending, true);
+  assert.deepEqual(p.cheers, { total: 0, mine: false });
+  assert.deepEqual(p.guest, []);
+  await assert.rejects(api.profiles.cheer('m2'), err => /서버 업데이트/.test(err.message) && !/schema cache/.test(err.message));
 });

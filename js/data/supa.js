@@ -40,12 +40,20 @@ export async function createSupa({ url, key, client } = {}) {
   }
 
   const fail = msg => { throw new Error(msg); };
+  // 앱이 서버보다 먼저 올라가 새 표·기능이 아직 없을 때: 영어 오류 대신 알아듣는 말로
+  const OLD_SERVER = '사범님이 서버 업데이트를 마치면 쓸 수 있어요';
+  const missing = e => ['PGRST205', 'PGRST202', '42P01', '42883'].includes(e?.code) || /schema cache/.test(e?.message || '');
+  const failWith = (error, fallback) => {
+    if (missing(error)) { const e = new Error(OLD_SERVER); e.oldServer = true; throw e; }
+    fail(error.message || fallback);
+  };
   const call = async (fn, args = {}) => {
     const { data, error } = await sb.rpc(fn, args);
-    if (error) fail(error.message || '잠시 뒤 다시 해 주세요');
+    if (error) failWith(error, '잠시 뒤 다시 해 주세요');
     return data;
   };
-  const rows = async q => { const { data, error } = await q; if (error) fail(error.message); return data || []; };
+  const rows = async q => { const { data, error } = await q; if (error) failWith(error, '잠시 뒤 다시 해 주세요'); return data || []; };
+  const orOld = p => p.catch(e => { if (e.oldServer) return null; throw e; });   // 없으면 null
   const allRows = async build => {
     const out = [];
     for (let i = 0; ; i += PAGE) {
@@ -322,9 +330,11 @@ export async function createSupa({ url, key, client } = {}) {
       async get(memberId) {
         const [members, me, cheers, guest] = await Promise.all([
           memberMap(), api.auth.me(),
-          allRows(() => sb.from('profile_cheers').select('from_id, day').eq('member_id', memberId)),
-          rows(sb.from('guestbook').select('*').eq('owner_id', memberId).order('created_at', { ascending: false }).limit(50)),
+          orOld(allRows(() => sb.from('profile_cheers').select('from_id, day').eq('member_id', memberId))),
+          orOld(rows(sb.from('guestbook').select('*').eq('owner_id', memberId).order('created_at', { ascending: false }).limit(50))),
         ]);
+        const pending = !cheers || !guest;   // 서버 업데이트 전: 프로필은 보여 주고 응원·한 줄만 잠근다
+        if (pending) return { member: members.get(memberId) || fail('회원을 찾을 수 없어요'), pending, cheers: { total: 0, mine: false }, guest: [] };
         const member = members.get(memberId) || fail('회원을 찾을 수 없어요');
         const urls = await sign(guest.map(g => g.photo).filter(Boolean));
         const today = todayKST();

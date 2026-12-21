@@ -492,3 +492,4 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 .pf-ph-slot .add-photo, .pf-ph-slot .thumb { width: 64px; height: 64px; }
 .pf .ms-stats { border-bottom: 0; }
 .pf-guest > .pf-link, .comment > .pf-link { align-self: flex-start; }
+.pf-actions .pf-pending { grid-column: 1 / -1; text-align: center; line-height: 1.5; }
