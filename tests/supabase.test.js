@@ -591,3 +591,15 @@ test('notification switches cover cheers/messages/invites; phone push subscripti
   assert.equal((await db.query(`select 1 from push_subs`)).rows.length, 0);
   assert.equal((await db.query(`select column_name from information_schema.columns where table_name = 'notifications' and column_name = 'pushed_at'`)).rows.length, 1);
 });
+
+test('log_workout counts the way the picked exercise is counted (sit-ups in reps, plank in time)', async () => {
+  await rpc(U.coach, 'admin_set_join_code', { code: '0000' });
+  const a = await rpc(U.coach, 'log_workout', { p_kind: 'fitness', p_unit: 'reps', p_amount: 50, p_items: '{윗몸일으키기}' });
+  assert.deepEqual([a.workout.amount, a.workout.unit], [50, 'reps']);
+  await rejects(rpc(U.coach, 'log_workout', { p_kind: 'fitness', p_unit: 'reps', p_amount: 10001 }), /최대 10000/);
+  const b = await rpc(U.coach, 'log_workout', { p_kind: 'run', p_unit: 'kg', p_amount: 3 });   // 그 종류에 없는 방식 → 기본(km)
+  assert.equal(b.workout.unit, 'km');
+  const c = await rpc(U.coach, 'log_workout', { p_kind: 'poomsae', p_unit: 'reps', p_amount: 10 });
+  assert.equal(c.workout.unit, 'reps');
+  for (const p of [a, b, c]) await rpc(U.coach, 'remove_post', { post_id: p.id });
+});

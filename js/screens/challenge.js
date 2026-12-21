@@ -5,7 +5,7 @@ import { stamp, toast, confirm, stagger, spring } from '../ui/motion.js';
 import { esc, on, avatar, header, emptyState, profileLink } from '../ui/dom.js';
 import { draft } from '../ui/draft.js';
 import { todayKST, addDays, labelOf, startDateFor } from '../core/dates.js';
-import { CATALOG, CLASSES, SIDES, describe, goalText, validateChallenge, categoryOf, fmtAmount } from '../core/catalog.js';
+import { CATALOG, CLASSES, SIDES, describe, goalText, validateChallenge, categoryOf, fmtAmount, unitsOf } from '../core/catalog.js';
 import { createMyExercises, MY_UNITS } from '../core/myex.js';
 import { completedDates, progressOf } from '../core/scoring.js';
 import { state, isCoach } from '../state.js';
@@ -141,7 +141,9 @@ export function registerChallenge() {
         const g = groupOf();
         if (!f('exercise').value) return;
         // 직접 적은 종목은 어떤 방식이든 고를 수 있게
-        const units = f('mode').value === 'total' ? (g?.units || ['reps', 'sec', 'km']).filter(u => u !== 'done' && u !== 'kg') : (g?.units || ['reps', 'sec', 'km', 'done']);
+        // 종목마다 실제로 세는 방식(윗몸일으키기 → 횟수, 플랭크 → 시간, 마운틴클라이머 → 시간·횟수)
+        const own = g && !g.id.startsWith('my:') ? unitsOf(f('exercise').value, g) : g?.units;
+        const units = f('mode').value === 'total' ? (own || ['reps', 'sec', 'km']).filter(u => u !== 'done' && u !== 'kg') : (own || ['reps', 'sec', 'km', 'done']);
         const unitsAll = units.length ? units : ['reps'];
         if (!unitsAll.includes(f('unit').value)) f('unit').value = unitsAll[0];
         const label = { reps: '횟수 × 세트', sec: '시간', km: '거리', kg: '무게 × 횟수 × 세트', done: '완료만 체크' };
@@ -233,7 +235,7 @@ export function registerChallenge() {
         setTimeout(() => el.querySelector('.sec-ex').scrollIntoView({ behavior: 'smooth', block: 'start' }), 120);
       });
       on(el, '[data-ex]', 'click', (e, b) => {
-        if (f('group').value !== b.dataset.group) f('unit').value = '';   // 다른 묶음 종목이면 그 종목의 기본 세는 방식으로
+        if (f('exercise').value !== b.dataset.ex || f('group').value !== b.dataset.group) f('unit').value = '';   // 다른 종목이면 그 종목의 기본 세는 방식으로
         f('exercise').value = b.dataset.ex; f('group').value = b.dataset.group; show('.my-add', false);
         paintEx(); paintGoal(); paintPreview(); d.save();
       });

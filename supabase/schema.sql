@@ -534,14 +534,19 @@ end $$;
 
 -- ───────────────────────── 커뮤니티
 drop function if exists log_workout(text, numeric, int, text, text[], date);   -- 예전 모양(세부 종목 없음)
+drop function if exists log_workout(text, numeric, int, text, text[], date, text[]);   -- 예전 모양(세는 방식 고정)
 create or replace function log_workout(p_kind text, p_amount numeric, p_intensity int default 5, p_memo text default '',
-  p_photos text[] default '{}', p_date date default null, p_items text[] default '{}') returns jsonb
+  p_photos text[] default '{}', p_date date default null, p_items text[] default '{}', p_unit text default null) returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _approved(); p posts; ph text; u text; cap numeric; amt numeric; d date := coalesce(p_date, kst_today()); w jsonb; its text[];
 begin
   -- 시간은 초(분·초로 입력), 러닝은 km(소수 한 자리), 발차기는 횟수
   u := case when p_kind in ('poomsae', 'kyorugi', 'fitness', 'etc') then 'sec' when p_kind = 'kick' then 'reps' when p_kind = 'run' then 'km' end;
   if u is null then raise exception '운동 종류를 골라 주세요'; end if;
+  -- 세부 종목에 맞춘 세는 방식(윗몸일으키기 → 횟수, 플랭크 → 시간). 그 종류에 없는 방식이면 기본으로.
+  if p_unit is not null and p_unit = any (case p_kind when 'poomsae' then array['reps','sec'] when 'kyorugi' then array['sec','reps']
+      when 'kick' then array['reps','sec'] when 'fitness' then array['reps','sec','km'] when 'run' then array['km','sec']
+      else array['sec','reps','km'] end) then u := p_unit; end if;
   amt := case u when 'km' then round(p_amount, 1) else round(p_amount) end;
   if amt is null or amt <= 0 then raise exception '숫자를 적어 주세요'; end if;
   cap := case u when 'sec' then 36000 when 'reps' then 10000 else 300 end;
@@ -910,7 +915,7 @@ drop trigger if exists notifications_push on notifications;
 create trigger notifications_push after insert on notifications for each row execute function _push_out();
 
 -- 서버 설정 버전 (앱의 js/version.js SCHEMA_VERSION 과 같아야 한다). 낮으면 앱이 사범님께 이 파일을 다시 실행하라고 알려 준다.
-create or replace function schema_version() returns int language sql immutable as $$ select 23 $$;
+create or replace function schema_version() returns int language sql immutable as $$ select 24 $$;
 
 revoke all on all functions in schema public from public, anon;
 grant execute on all functions in schema public to authenticated;

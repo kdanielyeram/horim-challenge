@@ -9,6 +9,8 @@ import { prepare, readable, MAX_PHOTOS } from '../ui/image.js';
 import { cropImage } from '../ui/cropper.js';
 import { relTime } from '../core/dates.js';
 import { state, isCoach } from '../state.js';
+// 홈 화면과 똑같은 알림 아이콘(선 아이콘 + 안 읽은 알림 빨간 점)
+const BELL = '<button class="icon-btn top-ic" data-act="notifs" aria-label="알림"><svg viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span class="badge-dot nf-dot hidden"></span></button>';
 import { bus, changed, openRecord } from './shared.js';
 
 const CONSENT_KEY = 'horim:photo-consent-seen';
@@ -145,7 +147,7 @@ export function registerCommunity() {
       let proofs = [];
       let loading = false;
       let end = false;
-      el.innerHTML = `${header({ title: '커뮤니티', right: '<button class="icon-btn" data-act="notifs" aria-label="알림">🔔</button>' })}
+      el.innerHTML = `${header({ title: '커뮤니티', right: BELL })}
         <div class="section-title" style="margin-top:4px"><h2>사진 인증</h2><button class="link" data-act="grid">전체 보기 ›</button></div>
         <div class="proof-strip"></div>
         <div class="section-title"><h2>운동 기록</h2><span class="small muted">기록하면 저절로 올라와요</span></div>
@@ -168,6 +170,7 @@ export function registerCommunity() {
       };
       const refresh = async () => {
         $('.new-pill').classList.add('hidden');
+        api.notifs.list().then(ns => $('.nf-dot')?.classList.toggle('hidden', !ns.some(n => !n.read))).catch(() => {});
         try {
           const [ps, pr] = await Promise.all([api.posts.feed({ filter }), api.posts.photoFeed({ limit: 12 })]);
           posts = ps; proofs = pr;

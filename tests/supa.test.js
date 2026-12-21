@@ -153,7 +153,7 @@ test('a workout record goes to the server as one log_workout call and comes back
   const api = await createSupa({ client: c });
   const p = await api.workouts.log({ kind: 'poomsae', amount: 40, intensity: 3, memo: '고려', date: '2026-12-19' });
   const call = c.calls.find(x => x.rpc === 'log_workout');
-  assert.deepEqual(call.args, { p_kind: 'poomsae', p_amount: 40, p_intensity: 3, p_memo: '고려', p_photos: [], p_date: '2026-12-19', p_items: [] });
+  assert.deepEqual(call.args, { p_kind: 'poomsae', p_unit: null, p_amount: 40, p_intensity: 3, p_memo: '고려', p_photos: [], p_date: '2026-12-19', p_items: [] });
   assert.deepEqual(p.workout, { kind: 'poomsae', amount: 40, unit: 'min', intensity: 3 });
   assert.equal(p.workDate, '2026-12-19');
   assert.equal(p.late, true);
@@ -251,4 +251,13 @@ test('notification switches and phone push go through the server', async () => {
     ['get_notif_prefs', {}], ['set_notif_pref', { p_group: 'cheer', p_on: false }],
     ['save_push_sub', { p_endpoint: 'https://fcm.googleapis.com/x', p_p256dh: 'P', p_auth: 'A' }], ['remove_push_sub', { p_endpoint: 'https://fcm.googleapis.com/x' }],
   ]);
+});
+
+test('recording still works on a server that does not know the counting method yet', async () => {
+  const seen = [];
+  const c = fakeClient({}, { me: () => ME, log_workout: args => { seen.push(args); if ('p_unit' in args) throw Object.assign(new Error('Could not find the function public.log_workout'), { code: 'PGRST202' }); return { id: 'p' }; } });
+  const api = await createSupa({ client: c });
+  await api.workouts.log({ kind: 'fitness', unit: 'reps', amount: 50, items: ['윗몸일으키기'], date: '2026-12-19' }).catch(() => {});
+  assert.equal(seen.length, 2);
+  assert.equal('p_unit' in seen[1], false);
 });

@@ -79,6 +79,20 @@ export const CATALOG = [
   },
 ];
 
+// 종목마다 실제로 세는 방식(첫 번째가 기본). 묶음 기본과 다른 종목만 적는다.
+// 예: 마운틴클라이머·하이니는 보통 '30초', 버피·점핑잭은 '20회'로 센다.
+export const ITEM_UNITS = {
+  '스텝': ['sec'], '미트 연속차기': ['reps', 'sec'], '쉐도우 겨루기': ['sec'], '실전 겨루기': ['sec'],
+  '버피': ['reps', 'sec'], '마운틴클라이머': ['sec', 'reps'], '점핑잭': ['reps', 'sec'], '하이니': ['sec', 'reps'],
+  '줄넘기': ['reps', 'sec'], '2단 뛰기': ['reps', 'sec'], '엇갈아 뛰기': ['reps', 'sec'],
+  '사이클': ['sec', 'km'], '로잉머신': ['sec', 'km'], '천국의 계단': ['sec'], '트레드밀': ['km', 'sec'],
+  '러닝': ['km', 'sec'], '인터벌 달리기': ['sec', 'km'], '걷기': ['km', 'sec'],
+  '왕복달리기': ['reps'], '계단 오르기': ['reps', 'sec'],
+};
+const groupOfItem = item => CATALOG.flatMap(c => c.groups).find(g => g.items.includes(item));
+// 챌린지 만들기: 고른 종목의 세는 방식들
+export const unitsOf = (item, group = groupOfItem(item)) => ITEM_UNITS[item] || group?.units || ['reps', 'sec'];
+
 // 누적형 한 번 기록의 최대값 (supabase/schema.sql add_entry 와 같음)
 export const MAX_ENTRY = { reps: 10000, sec: 86400, km: 300, kg: 100000, done: 1 };
 
@@ -163,6 +177,18 @@ export const WORKOUT_MAX = { sec: 36000, km: 300, reps: 10000 };
 export const intensityColor = n => `rgba(179, 32, 42, ${(0.12 + (Math.min(10, Math.max(1, n)) - 1) * (0.88 / 9)).toFixed(2)})`;
 export const clock = sec => { const m = Math.floor(sec / 60), s = Math.round(sec % 60); return m && s ? `${m}분 ${s}초` : m ? `${m}분` : `${s}초`; };
 export const workoutKind = key => WORKOUT_KINDS.find(k => k.key === key) || null;
+// 기록하기에서 쓸 수 있는 세는 방식(횟수·시간·거리). 무게 운동은 횟수로, '완료만'은 시간으로 적는다.
+export const REC_UNITS = { poomsae: ['reps', 'sec'], kyorugi: ['sec', 'reps'], kick: ['reps', 'sec'], fitness: ['reps', 'sec', 'km'], run: ['km', 'sec'], etc: ['sec', 'reps', 'km'] };
+const toRec = u => (u === 'kg' ? 'reps' : u === 'done' ? 'sec' : u);
+// 고른 세부 종목에 맞는 방식. 마지막에 고른 종목이 기준이고, 아무것도 안 골랐으면 종류의 기본.
+export function recordUnits(kind, picked = [], myUnits = {}) {
+  const allowed = REC_UNITS[kind] || ['sec'];
+  const last = picked.at(-1);
+  if (!last) return allowed;
+  const own = (myUnits[last] ? [myUnits[last], ...unitsOf(last)] : unitsOf(last)).map(toRec);
+  const out = [...new Set(own)].filter(u => allowed.includes(u));   // 그 종목에 맞는 방식만 보여 준다
+  return out.length ? out : allowed;
+}
 const num = n => (Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10));
 // 피드 한 줄: "40분 30초 · 강도 7" / "5.5km · 강도 4" / 챌린지 "오늘 몫 완료"
 // 기록하기의 세부 종목 = 챌린지 종목 목록과 같은 것

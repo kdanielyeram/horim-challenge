@@ -147,3 +147,22 @@ test('every kick is counted in reps, both in challenges and in records', async (
   // 예전에 시간으로 올린 기록은 그대로 시간으로 보인다
   assert.equal(workoutSummary({ kind: 'kick', amount: 90, unit: 'sec', intensity: 6 }), '1분 30초 · 강도 6');
 });
+
+test('every exercise has a counting method, and the record input follows the picked one', async () => {
+  const { CATALOG, unitsOf, recordUnits, REC_UNITS, UNITS } = await import('../js/core/catalog.js');
+  for (const g of CATALOG.flatMap(c => c.groups)) for (const it of g.items) {
+    const us = unitsOf(it, g);
+    assert.ok(us.length && us.every(u => UNITS[u]), it);
+  }
+  assert.deepEqual(recordUnits('fitness', ['윗몸일으키기']), ['reps']);
+  assert.deepEqual(recordUnits('fitness', ['플랭크']), ['sec']);
+  assert.deepEqual(recordUnits('fitness', ['플랭크', '푸시업']), ['reps']);   // 마지막에 고른 종목 기준
+  assert.deepEqual(recordUnits('fitness', ['마운틴클라이머']), ['sec', 'reps']);
+  assert.deepEqual(recordUnits('fitness', ['벤치프레스']), ['reps']);   // 무게 운동은 횟수로
+  assert.deepEqual(recordUnits('kick', ['턴차기']), ['reps']);
+  assert.deepEqual(recordUnits('etc', ['다리 찢기']), ['sec']);
+  assert.deepEqual(recordUnits('run', []), REC_UNITS.run);
+  assert.deepEqual(recordUnits('fitness', ['내 운동'], { '내 운동': 'reps' }), ['reps', 'sec']);
+  assert.deepEqual(unitsOf('윗몸일으키기'), ['reps']);
+  assert.deepEqual(unitsOf('마운틴클라이머'), ['sec', 'reps']);
+});
