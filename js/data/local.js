@@ -22,6 +22,7 @@ const fresh = () => ({
   settings: { joinCode: '0000' },
   members: [], challenges: [], parts: [], entries: [],
   posts: [], photos: {}, cheers: [], comments: [], reports: [], notices: [], notifs: [],
+  pcheers: [], guestbook: [],   // 프로필 응원(하루 한 번) · 한 줄 남기기
   loginFails: {},   // 닉네임(소문자) → { failed, lockedUntil }. 없는 닉네임도 똑같이 센다.
 });
 
@@ -71,6 +72,11 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
       mine: !!me && p.memberId === me.id,
     };
   };
+  const guestView = (db, g, me) => ({
+    id: g.id, ownerId: g.ownerId, text: g.text, photo: g.photo ? db.photos[g.photo] || null : null, createdAt: g.createdAt,
+    author: pub(db.members.find(m => m.id === g.memberId)),
+    canRemove: g.memberId === me.id || g.ownerId === me.id || me.role === 'coach',
+  });
   const removeMemberData = (db, memberId) => {
     const myPosts = db.posts.filter(p => p.memberId === memberId);
     for (const p of myPosts) p.photos.forEach(path => delete db.photos[path]);
@@ -84,6 +90,9 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
     db.parts = db.parts.filter(p => p.memberId !== memberId);
     db.notifs = db.notifs.filter(n => n.memberId !== memberId && n.fromId !== memberId);
     db.feedback = (db.feedback || []).filter(f => f.memberId !== memberId);
+    db.pcheers = (db.pcheers || []).filter(c => c.memberId !== memberId && c.fromId !== memberId);
+    for (const g of (db.guestbook || []).filter(x => x.memberId === memberId || x.ownerId === memberId)) if (g.photo) delete db.photos[g.photo];
+    db.guestbook = (db.guestbook || []).filter(x => x.memberId !== memberId && x.ownerId !== memberId);
     db.members = db.members.filter(m => m.id !== memberId);
   };
   const dayDone = (db, part, ch, date) => {
@@ -409,6 +418,15 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
           .slice(0, limit)
           .map(p => postView(db, p, me));
       },
+      async byMember(memberId, { limit = 12 } = {}) {
+        const db = load();
+        const me = needApproved(db);
+        return db.posts
+          .filter(p => !p.hidden && p.workout && p.memberId === memberId)
+          .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : db.posts.indexOf(b) - db.posts.indexOf(a)))
+          .slice(0, limit)
+          .map(p => postView(db, p, me));
+      },
       async get(postId) {
         const db = load();
         const me = needApproved(db);
@@ -515,6 +533,62 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         const db = load();
         needCoach(db);
         db.notices = db.notices.filter(n => n.id !== id);
+        save(db);
+      },
+    },
+
+    // 다른 사람 프로필: 응원하기(한 사람에게 하루 한 번) · 한 줄 남기기(100자 + 사진 한 장)
+    profiles: {
+      async get(memberId) {
+        const db = load();
+        const me = needApproved(db);
+        const m = db.members.find(x => x.id === memberId);
+        if (!m) fail('회원을 찾을 수 없어요');
+        const today = todayKST(now());
+        const cs = (db.pcheers || []).filter(c => c.memberId === memberId);
+        const guest = (db.guestbook || []).map((g, i) => ({ g, i })).filter(({ g }) => g.ownerId === memberId)
+          .sort((a, b) => (a.g.createdAt < b.g.createdAt ? 1 : a.g.createdAt > b.g.createdAt ? -1 : b.i - a.i)).slice(0, 50)
+          .map(({ g }) => guestView(db, g, me)).filter(x => x.author);
+        return { member: pub(m), cheers: { total: cs.length, mine: cs.some(c => c.fromId === me.id && c.day === today) }, guest };
+      },
+      async cheer(memberId) {
+        const db = load();
+        const me = needApproved(db);
+        if (!db.members.some(x => x.id === memberId && x.status === 'approved')) fail('회원을 찾을 수 없어요');
+        if (memberId === me.id) fail('나 자신은 응원할 수 없어요');
+        const day = todayKST(now());
+        db.pcheers ||= [];
+        const already = db.pcheers.some(c => c.memberId === memberId && c.fromId === me.id && c.day === day);
+        if (!already) { db.pcheers.push({ memberId, fromId: me.id, day, createdAt: iso() }); notify(db, memberId, 'pcheer', null, me.id); save(db); }
+        return { total: db.pcheers.filter(c => c.memberId === memberId).length, already };
+      },
+      async write(memberId, { text = '', photo = null } = {}) {
+        const db = load();
+        const me = needApproved(db);
+        if (!db.members.some(x => x.id === memberId && x.status === 'approved')) fail('회원을 찾을 수 없어요');
+        if (memberId === me.id) fail('나 자신에게는 남길 수 없어요');
+        const t = String(text || '').trim();
+        if (!t) fail('한 줄을 적어 주세요');
+        if (t.length > 100) fail('100자까지 남길 수 있어요');
+        db.guestbook ||= [];
+        const today = todayKST(now());
+        if (db.guestbook.filter(g => g.ownerId === memberId && g.memberId === me.id && todayKST(new Date(g.createdAt)) === today).length >= 5) fail('오늘은 이 친구에게 충분히 남겼어요. 내일 또 남겨 주세요');
+        let path = null;
+        if (photo) { path = `${me.id}/${uid()}.jpg`; db.photos[path] = await blobToDataUrl(photo); }
+        const g = { id: uid(), ownerId: memberId, memberId: me.id, text: t, photo: path, createdAt: iso() };
+        db.guestbook.push(g);
+        notify(db, memberId, 'guest', g.id, me.id);
+        save(db);
+        return guestView(db, g, me);
+      },
+      async remove(guestId) {
+        const db = load();
+        const me = needApproved(db);
+        const g = (db.guestbook || []).find(x => x.id === guestId);
+        if (!g) fail('글을 찾을 수 없어요');
+        if (g.memberId !== me.id && g.ownerId !== me.id && me.role !== 'coach') fail('이 글은 지울 수 없어요');
+        if (g.photo) delete db.photos[g.photo];
+        db.guestbook = db.guestbook.filter(x => x.id !== guestId);
         save(db);
       },
     },

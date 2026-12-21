@@ -103,6 +103,11 @@ export async function createSupa({ url, key, client } = {}) {
       mine: p.member_id === mid,
     }));
   };
+  const guestView = (g, members, urls, me) => ({
+    id: g.id, ownerId: g.owner_id, text: g.text, photo: g.photo ? urls.get(g.photo) || null : null, createdAt: g.created_at,
+    author: members.get(g.member_id),
+    canRemove: g.member_id === me.id || g.owner_id === me.id || me.role === 'coach',
+  });
   const comment = (r, members) => ({ id: r.id, postId: r.post_id, memberId: r.member_id, text: r.text, createdAt: r.created_at, author: members.get(r.member_id) });
 
   // 사진 올리기(실패하면 올린 것까지 지우고 멈춤)
@@ -291,6 +296,9 @@ export async function createSupa({ url, key, client } = {}) {
         if (before) q = q.lt('created_at', before);
         return views(await rows(q));
       },
+      async byMember(memberId, { limit = 12 } = {}) {
+        return views(await rows(sb.from('posts').select(POST_COLS).eq('member_id', memberId).not('workout', 'is', null).order('created_at', { ascending: false }).limit(limit)));
+      },
       async get(postId) {
         const r = await rows(sb.from('posts').select(POST_COLS).eq('id', postId).maybeSingle());
         const [v] = r && !Array.isArray(r) ? await views([r]) : await views(r);
@@ -307,6 +315,39 @@ export async function createSupa({ url, key, client } = {}) {
       async remove(postId) { await removePhotos(await call('remove_post', { post_id: postId })); },
       report: (postId, reason = '') => call('report_post', { post_id: postId, reason }),
       photoUrl: async u => u,
+    },
+
+    // 다른 사람 프로필: 응원하기(하루 한 번) · 한 줄 남기기(글 + 사진 한 장)
+    profiles: {
+      async get(memberId) {
+        const [members, me, cheers, guest] = await Promise.all([
+          memberMap(), api.auth.me(),
+          allRows(() => sb.from('profile_cheers').select('from_id, day').eq('member_id', memberId)),
+          rows(sb.from('guestbook').select('*').eq('owner_id', memberId).order('created_at', { ascending: false }).limit(50)),
+        ]);
+        const member = members.get(memberId) || fail('회원을 찾을 수 없어요');
+        const urls = await sign(guest.map(g => g.photo).filter(Boolean));
+        const today = todayKST();
+        return {
+          member,
+          cheers: { total: cheers.length, mine: cheers.some(c => c.from_id === me.id && c.day === today) },
+          guest: guest.map(g => guestView(g, members, urls, me)).filter(g => g.author),
+        };
+      },
+      cheer: memberId => call('cheer_member', { target: memberId }).then(r => ({ total: Number(r.total), already: !!r.already })),
+      async write(memberId, { text = '', photo = null } = {}) {
+        const paths = photo ? await upload([photo]) : [];
+        let g;
+        try { g = await call('write_guest', { target: memberId, p_text: String(text || ''), p_photo: paths[0] || null }); } catch (e) { await removePhotos(paths).catch(() => {}); throw e; }
+        const [members, urls, me] = await Promise.all([memberMap(), sign(paths), api.auth.me()]);
+        return guestView(g, members, urls, me);
+      },
+      // 사진 파일부터 지운다(글이 있어야 프로필 주인도 남이 올린 사진을 지울 수 있다)
+      async remove(guestId) {
+        const [g] = await rows(sb.from('guestbook').select('photo').eq('id', guestId));
+        if (g?.photo) await removePhotos([g.photo]).catch(() => {});
+        await call('remove_guest', { guest_id: guestId });
+      },
     },
 
     notices: {

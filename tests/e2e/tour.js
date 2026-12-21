@@ -52,6 +52,9 @@ window.__tour = async function tour({ coach = true } = {}) {
   await visit('home', ['내 현황']);
   await visit('home', ['+ 기록하기']);
   await visit('home', ['오늘 훈련한 수련생']);
+  await visit('home', ['서연 프로필']);
+  await visit('home', ['서연 프로필', '한 줄 남기기']);
+  await visit('home', ['내 현황', '받은 응원']);
   await visit('challenge', ['만들기']);
   await visit('challenge', ['받은 챌린지']);
   await visit('challenge', ['끝난 것']);

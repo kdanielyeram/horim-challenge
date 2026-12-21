@@ -2,7 +2,7 @@
 import { api } from '../data/api.js';
 import { router } from '../ui/router.js';
 import { sheet, stamp, toast, countUp, stagger } from '../ui/motion.js';
-import { esc, on, avatar, emptyState } from '../ui/dom.js';
+import { esc, on, avatar, emptyState, profileLink } from '../ui/dom.js';
 import { todayKST, addDays, monthRange, weekRange, monthGrid, labelOf, timeKST } from '../core/dates.js';
 import { describe, goalText, dailyAmount, fmtAmount, CLASSES } from '../core/catalog.js';
 import { leaderboard, streakOf, activeDatesByMember, completedDates, seedFor } from '../core/scoring.js';
@@ -102,7 +102,7 @@ export function registerHome() {
         $('.trained-card').innerHTML = `<div class="row between"><p class="small muted">오늘 훈련한 수련생</p><span class="faint small">커뮤니티 ›</span></div>
           <div class="row" style="align-items:baseline;gap:4px;margin-top:2px"><span class="trained-num">${lastTrained}</span><b>명</b><span class="small muted">&nbsp;/ 전체 ${t.total}명</span></div>
           <div class="progress" style="margin-top:8px"><i style="width:${pct}%"></i></div>
-          ${t.count ? `<div class="trained-faces" aria-label="오늘 기록한 사람: ${esc(t.names.join(', '))}">${people.slice(0, FACES).map(p => avatar(p.nickname, 30, p.avatarUrl)).join('')}${people.length > FACES ? `<span class="tiny muted more">+${people.length - FACES}명</span>` : ''}</div>
+          ${t.count ? `<div class="trained-faces" aria-label="오늘 기록한 사람: ${esc(t.names.join(', '))}">${people.slice(0, FACES).map(p => profileLink(p, avatar(p.nickname, 30, p.avatarUrl))).join('')}${people.length > FACES ? `<span class="tiny muted more">+${people.length - FACES}명</span>` : ''}</div>
           <p class="tiny muted" style="margin-top:6px">${people.slice(0, 5).map(p => esc(p.nickname)).join(' · ')}${people.length > 5 ? ` 외 ${people.length - 5}명` : ''}</p>` : '<p class="tiny muted" style="margin-top:8px">아직 아무도 기록하지 않았어요. 첫 기록을 남겨 보세요!</p>'}`;
         countUp($('.trained-num'), lastTrained, t.count, 700);   // 숫자는 툭 바꾸지 않고 굴린다
         lastTrained = t.count;
@@ -203,9 +203,9 @@ export function registerHome() {
         const area = $('.rank-area');
         area.innerHTML = rows.length ? `
           ${myRow ? `<div class="rank-row rank-me"><span class="rk">${myRow.rank}<small>위</small></span>${avatar(state.me.nickname, 30)}<span>나</span><span class="muted small">${rankRange === 'day' ? '오늘' : rankRange === 'week' ? '이번 주' : '이번 달'}</span><span class="pt"><span data-count="${myRow.points}" data-me>0</span>점</span></div>` : ''}
-          <div class="rank-top">${order.map(i => `<div class="podium p${i + 1}"><div class="medal">${medal[i]}</div>${avatar(memById.get(top[i].memberId)?.nickname, i === 0 ? 52 : 42)}
-            <p class="nm">${esc(memById.get(top[i].memberId)?.nickname)}</p><p class="pt"><span data-count="${top[i].points}">0</span>점</p></div>`).join('')}</div>
-          <div class="card flat" style="padding:4px 12px">${rows.slice(3, 20).map(x => `<div class="rank-row${x.memberId === state.me.id ? ' is-me' : ''}"><span class="rk">${x.rank}</span>${avatar(memById.get(x.memberId)?.nickname, 30)}<span>${esc(memById.get(x.memberId)?.nickname)}</span><span class="tag">${esc(memById.get(x.memberId)?.cls)}</span><span class="pt">${x.points}점</span></div>`).join('') || '<p class="small muted" style="padding:10px 0">4위부터는 여기에 보여요</p>'}</div>`
+          <div class="rank-top">${order.map(i => `<div class="podium p${i + 1}"><div class="medal">${medal[i]}</div>${profileLink(memById.get(top[i].memberId), avatar(memById.get(top[i].memberId)?.nickname, i === 0 ? 52 : 42))}
+            <p class="nm">${profileLink(memById.get(top[i].memberId), esc(memById.get(top[i].memberId)?.nickname))}</p><p class="pt"><span data-count="${top[i].points}">0</span>점</p></div>`).join('')}</div>
+          <div class="card flat" style="padding:4px 12px">${rows.slice(3, 20).map(x => `<div class="rank-row${x.memberId === state.me.id ? ' is-me' : ''}"><span class="rk">${x.rank}</span>${profileLink(memById.get(x.memberId), avatar(memById.get(x.memberId)?.nickname, 30))}${profileLink(memById.get(x.memberId), `<span>${esc(memById.get(x.memberId)?.nickname)}</span>`)}<span class="tag">${esc(memById.get(x.memberId)?.cls)}</span><span class="pt">${x.points}점</span></div>`).join('') || '<p class="small muted" style="padding:10px 0">4위부터는 여기에 보여요</p>'}</div>`
           : emptyState('아직 순위가 없어요');
         area.querySelectorAll('[data-count]').forEach(s => {
           const k = s.hasAttribute('data-me') ? 'me' : s.closest('.podium')?.className;

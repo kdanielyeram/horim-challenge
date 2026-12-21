@@ -4,6 +4,7 @@ import { registerRecord } from './record.js';
 import { registerCommunity } from './community.js';
 import { registerSettings } from './settings.js';
 import { registerBoard } from './board.js';
+import { registerProfile } from './profile.js';
 
 export function registerScreens() {
   registerHome();
@@ -12,4 +13,5 @@ export function registerScreens() {
   registerCommunity();
   registerSettings();
   registerBoard();
+  registerProfile();
 }

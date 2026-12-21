@@ -3,7 +3,7 @@ import { DIVISIONS, workoutKind, workoutSummary } from '../core/catalog.js';
 import { api } from '../data/api.js';
 import { router } from '../ui/router.js';
 import { sheet, toast, confirm, pop, stagger, overlay, burst, reduced } from '../ui/motion.js';
-import { esc, on, avatar, header, emptyState, el as h } from '../ui/dom.js';
+import { esc, on, avatar, header, emptyState, el as h, profileLink } from '../ui/dom.js';
 import { draft } from '../ui/draft.js';
 import { prepare, readable, MAX_PHOTOS } from '../ui/image.js';
 import { cropImage } from '../ui/cropper.js';
@@ -23,7 +23,7 @@ function workHTML(p) {
 function postHTML(p, { full = false } = {}) {
   const n = p.photos.length;
   return `<article class="post" data-post="${p.id}">
-    <div class="post-head">${avatar(p.author.nickname, 38)}<div class="grow"><p class="who">${esc(p.author.nickname)} ${p.author.role === 'coach' ? '<span class="tag navy">사범</span>' : `<span class="tag">${esc(p.author.cls)}</span>`}</p>
+    <div class="post-head">${profileLink(p.author, avatar(p.author.nickname, 38, p.author.avatarUrl))}<div class="grow"><p class="who">${profileLink(p.author, esc(p.author.nickname))} ${p.author.role === 'coach' ? '<span class="tag navy">사범</span>' : `<span class="tag">${esc(p.author.cls)}</span>`}</p>
       <p class="tiny muted">${relTime(p.createdAt)}</p></div><button class="icon-btn" data-menu aria-label="더보기" style="font-size:18px">⋯</button></div>
     ${p.workout ? workHTML(p) : ''}
     ${p.challengeTag ? `<div class="ch-tag">🔥 ${esc(p.challengeTag.title)}${p.challengeTag.day ? ` · ${esc(p.challengeTag.day)}일째` : ''}</div>` : ''}
@@ -321,7 +321,7 @@ export function registerCommunity() {
         }
         const cs = await api.posts.comments(id);
         el.innerHTML = `${header({ title: '글', back: true })}${postHTML(post, { full: true })}
-          <div class="comments">${cs.map(c => `<div class="comment">${avatar(c.author.nickname, 30)}<div class="grow"><p class="small"><b>${esc(c.author.nickname)}</b> <span class="tiny faint">${relTime(c.createdAt)}</span></p><p>${esc(c.text)}</p></div>
+          <div class="comments">${cs.map(c => `<div class="comment">${profileLink(c.author, avatar(c.author.nickname, 30, c.author.avatarUrl))}<div class="grow"><p class="small">${profileLink(c.author, `<b>${esc(c.author.nickname)}</b>`)} <span class="tiny faint">${relTime(c.createdAt)}</span></p><p>${esc(c.text)}</p></div>
             ${c.memberId === state.me.id || isCoach() ? `<button class="icon-btn" data-rmc="${c.id}" aria-label="댓글 지우기" style="font-size:14px">✕</button>` : ''}</div>`).join('') || '<p class="small muted" style="padding:14px 0">첫 댓글로 응원해 주세요!</p>'}</div>
           <div class="comment-box"><input class="input" maxlength="300" placeholder="응원 한마디" data-c><button class="btn primary" data-send>보내기</button></div>`;
         el.querySelector('[data-act=back]').onclick = () => router.back();
@@ -371,7 +371,7 @@ export function registerCommunity() {
       el.innerHTML = `${header({ title: '알림', back: true })}<div class="card flat list nlist" style="padding:4px 14px"></div>`;
       el.querySelector('[data-act=back]').onclick = () => router.back();
       api.notifs.list().then(ns => {
-        const txt = { cheer: '님이 내 글을 응원했어요 👊', comment: '님이 댓글을 남겼어요 💬', invite: '님이 챌린지를 걸었어요 🥋' };
+        const txt = { cheer: '님이 내 글을 응원했어요 👊', comment: '님이 댓글을 남겼어요 💬', invite: '님이 챌린지를 걸었어요 🥋', pcheer: '님이 나를 응원했어요 🔥', guest: '님이 내 프로필에 한 줄을 남겼어요 ✍️' };
         el.querySelector('.nlist').innerHTML = ns.length ? ns.map(n => `<button class="list-item" data-kind="${n.kind}" data-ref="${n.refId}" style="width:100%;text-align:left;${n.read ? '' : 'font-weight:700'}">${avatar(n.from?.nickname || '?', 34)}
           <div class="grow"><p class="small">${esc(n.from?.nickname || '누군가')}${txt[n.kind] || ''}</p><p class="tiny faint">${relTime(n.createdAt)}</p></div>${n.read ? '' : '<span class="badge-dot" style="position:static"></span>'}</button>`).join('')
           : emptyState('새 알림이 없어요');
@@ -380,6 +380,7 @@ export function registerCommunity() {
       });
       on(el, '[data-kind]', 'click', (e, b) => {
         if (b.dataset.kind === 'invite') router.tab('challenge');
+        else if (b.dataset.kind === 'pcheer' || b.dataset.kind === 'guest') router.go('profile', { id: state.me.id });
         else router.go('post', { id: b.dataset.ref });
       });
     },

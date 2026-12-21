@@ -2,7 +2,7 @@
 import { api } from '../data/api.js';
 import { router } from '../ui/router.js';
 import { stamp, toast, confirm, stagger, spring } from '../ui/motion.js';
-import { esc, on, avatar, header, emptyState } from '../ui/dom.js';
+import { esc, on, avatar, header, emptyState, profileLink } from '../ui/dom.js';
 import { draft } from '../ui/draft.js';
 import { todayKST, addDays, labelOf, startDateFor } from '../core/dates.js';
 import { CATALOG, CLASSES, SIDES, describe, goalText, validateChallenge, categoryOf, fmtAmount } from '../core/catalog.js';
@@ -321,7 +321,7 @@ export function registerChallenge() {
           ${others.length ? `<div class="section-title"><h2>함께하는 사람</h2></div><div class="card flat" style="padding:4px 14px">${others.map(p => {
             const m = r.members.find(mm => mm.id === p.memberId);
             const pr = progressOf(x.ch, r.entries.filter(e => e.participationId === p.id));
-            return m ? `<div class="rank-row">${avatar(m.nickname, 30)}<span class="grow">${esc(m.nickname)}</span><div style="width:90px" class="progress"><i style="width:${pr.ratio * 100}%"></i></div><span class="small" style="width:40px;text-align:right">${Math.round(pr.ratio * 100)}%</span></div>` : '';
+            return m ? `<div class="rank-row">${profileLink(m, avatar(m.nickname, 30))}<span class="grow">${profileLink(m, esc(m.nickname))}</span><div style="width:90px" class="progress"><i style="width:${pr.ratio * 100}%"></i></div><span class="small" style="width:40px;text-align:right">${Math.round(pr.ratio * 100)}%</span></div>` : '';
           }).join('')}</div>` : ''}
           <div class="stack" style="margin-top:22px;gap:10px">
             ${t >= x.part.startDate && t <= end ? '<button class="btn primary block" data-act="rec">기록하기</button>' : x.part.startDate > t ? '<p class="muted small" style="text-align:center">내일 0시부터 기록할 수 있어요</p>' : ''}

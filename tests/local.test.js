@@ -489,3 +489,56 @@ test('profile photo (demo): set, shown on members and today list, and removable'
   assert.ok((await api.members.list()).find(m => m.id === kid.id).avatarUrl);
   assert.equal((await api.auth.setAvatar(null)).avatarUrl, null);
 });
+
+// ── 다른 사람 프로필 (데모): 서버와 같은 규칙
+test('profile (demo): cheer once a day, not yourself; owner gets one notification; resets the next day', async () => {
+  const { api, now, coach, kid } = await setup();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  assert.deepEqual(await api.profiles.cheer(kid.id), { total: 1, already: false });
+  assert.deepEqual(await api.profiles.cheer(kid.id), { total: 1, already: true });
+  await assert.rejects(api.profiles.cheer(coach.id), /나 자신/);
+  let p = await api.profiles.get(kid.id);
+  assert.equal(p.member.nickname, '민준'); assert.equal(p.cheers.total, 1); assert.equal(p.cheers.mine, true);
+  now.adv(86400e3);
+  assert.equal((await api.profiles.get(kid.id)).cheers.mine, false);
+  assert.deepEqual(await api.profiles.cheer(kid.id), { total: 2, already: false });
+  await api.auth.logout();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  const ns = (await api.notifs.list()).filter(n => n.kind === 'pcheer');
+  assert.equal(ns.length, 2); assert.equal(ns[0].from.nickname, '관장님');
+});
+
+test('profile (demo): one-line message with an optional photo; writer, owner or coach may remove it', async () => {
+  const { api, kid } = await setup();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  await assert.rejects(api.profiles.write(kid.id, { text: '  ' }), /한 줄/);
+  await assert.rejects(api.profiles.write(kid.id, { text: 'x'.repeat(101) }), /100자/);
+  const g = await api.profiles.write(kid.id, { text: ' 오늘 멋졌어 ', photo: new Blob(['jpg'], { type: 'image/jpeg' }) });
+  assert.equal(g.text, '오늘 멋졌어'); assert.match(g.photo, /^data:image\/jpeg/); assert.equal(g.author.nickname, '관장님');
+  for (let i = 0; i < 4; i++) await api.profiles.write(kid.id, { text: `응원 ${i}` });
+  await assert.rejects(api.profiles.write(kid.id, { text: '6번째' }), /내일/);
+  await api.auth.logout();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  const p = await api.profiles.get(kid.id);
+  assert.equal(p.guest.length, 5);
+  assert.equal(p.guest[0].text, '응원 3', 'newest first');
+  assert.ok(p.guest.every(x => x.canRemove), 'owner may remove any message on their profile');
+  assert.equal((await api.notifs.list()).filter(n => n.kind === 'guest').length, 5);
+  await api.profiles.remove(g.id);
+  assert.equal((await api.profiles.get(kid.id)).guest.length, 4);
+});
+
+test('profile (demo): a member\'s recent records, and nothing left behind after they withdraw', async () => {
+  const { api, kid, coach } = await setup();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  await api.workouts.log({ kind: 'kick', amount: 100, intensity: 5 });
+  await api.profiles.write(coach.id, { text: '감사합니다', photo: new Blob(['jpg'], { type: 'image/jpeg' }) });
+  await api.profiles.cheer(coach.id);
+  const mine = await api.posts.byMember(kid.id);
+  assert.equal(mine.length, 1); assert.equal(mine[0].author.nickname, '민준');
+  await api.auth.withdraw();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  const p = await api.profiles.get(coach.id);
+  assert.equal(p.guest.length, 0); assert.equal(p.cheers.total, 0);
+  await assert.rejects(api.profiles.get(kid.id), /찾을 수 없어요/);
+});

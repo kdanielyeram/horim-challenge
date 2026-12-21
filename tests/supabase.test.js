@@ -468,3 +468,66 @@ test('profile photo: only a jpg in my own folder, readable by members, old path 
   r = await rpc(U.coach, 'set_avatar', { p_path: null });   // 기본(글자)으로 되돌리기
   assert.equal(r.member.avatar, null); assert.equal(r.old, p2);
 });
+
+// ── 다른 사람 프로필: 하루 한 번 응원하기 · 한 줄 남기기(글 + 사진 한 장)
+const P = { a: '00000000-0000-0000-0000-0000000000e1', b: '00000000-0000-0000-0000-0000000000e2', c: '00000000-0000-0000-0000-0000000000e3' };
+const pid = {};
+async function profileMembers() {
+  if (pid.a) return pid;
+  const code = await rpc(U.coach, 'admin_get_join_code');
+  for (const [k, nick] of [['a', '프로필가'], ['b', '프로필나'], ['c', '프로필다']]) {
+    const m = await rpc(P[k], 'register', { join_code: code, nickname: nick, pin: '3333', grade: '고2', cls: '', rank: '흰띠' });
+    await rpc(U.coach, 'admin_approve', { member_id: m.id, ok: true });
+    pid[k] = m.id;
+  }
+  pid.coach = (await rpc(U.coach, 'me')).id;
+  return pid;
+}
+
+test('profile cheer: once a day per person, never yourself, owner is notified once', async () => {
+  const id = await profileMembers();
+  let r = await rpc(P.a, 'cheer_member', { target: id.b });
+  assert.equal(r.total, 1); assert.equal(r.already, false);
+  r = await rpc(P.a, 'cheer_member', { target: id.b });   // 같은 날 또 누르면 그대로
+  assert.equal(r.total, 1); assert.equal(r.already, true);
+  assert.equal((await rpc(U.coach, 'cheer_member', { target: id.b })).total, 2);
+  await rejects(rpc(P.a, 'cheer_member', { target: id.a }), /나 자신/);
+  await rejects(rpc(P.a, 'cheer_member', { target: '00000000-0000-0000-0000-000000000000' }), /찾을 수 없어요/);
+  const ns = await as(P.b, `select kind, from_id from notifications where kind = 'pcheer' order by created_at`);
+  assert.deepEqual(ns.map(n => n.from_id), [id.a, id.coach]);
+  assert.equal((await as(P.c, 'select from_id from profile_cheers where member_id = $1', [id.b])).length, 2);   // 회원은 읽을 수 있다
+  assert.equal((await as(U.stranger, 'select * from profile_cheers')).length, 0);
+  await rejects(as(P.a, `insert into profile_cheers (member_id, from_id, day) values ($1, $1, now())`, [id.a]), /permission denied/);
+});
+
+test('guestbook: short text (+ one photo from my own folder), owner notified, spam capped per day', async () => {
+  const id = await profileMembers();
+  await rejects(rpc(P.a, 'write_guest', { target: id.b, p_text: '   ' }), /한 줄/);
+  await rejects(rpc(P.a, 'write_guest', { target: id.b, p_text: 'x'.repeat(101) }), /100자/);
+  await rejects(rpc(P.a, 'write_guest', { target: id.b, p_text: '굿', p_photo: `${id.b}/11111111-1111-4111-8111-111111111111.jpg` }), /사진 경로/);
+  await rejects(rpc(P.a, 'write_guest', { target: id.a, p_text: '셀프' }), /나 자신/);
+  const photo = `${id.a}/33333333-3333-4333-8333-333333333333.jpg`;
+  const g = await rpc(P.a, 'write_guest', { target: id.b, p_text: '  오늘 발차기 멋졌어! ', p_photo: photo });
+  assert.equal(g.text, '오늘 발차기 멋졌어!'); assert.equal(g.photo, photo); assert.equal(g.owner_id, id.b);
+  const ns = await as(P.b, `select ref_id from notifications where kind = 'guest'`);
+  assert.deepEqual(ns.map(n => n.ref_id), [g.id]);
+  assert.equal((await as(P.c, 'select text, photo from guestbook where owner_id = $1', [id.b])).length, 1);
+  assert.equal((await as(U.stranger, 'select * from guestbook')).length, 0);
+  for (let i = 0; i < 4; i++) await rpc(P.a, 'write_guest', { target: id.b, p_text: `응원 ${i}` });
+  await rejects(rpc(P.a, 'write_guest', { target: id.b, p_text: '6번째' }), /내일/);
+  await rejects(as(P.a, `insert into guestbook (owner_id, member_id, text) values ($1, $1, 'x')`, [id.b]), /permission denied/);
+});
+
+test('guestbook: the writer, the profile owner or a coach may remove a message; others may not', async () => {
+  const id = await profileMembers();
+  const photo = `${id.c}/44444444-4444-4444-8444-444444444444.jpg`;
+  const a = await rpc(P.c, 'write_guest', { target: id.b, p_text: '화이팅', p_photo: photo });
+  const b = await rpc(P.c, 'write_guest', { target: id.b, p_text: '두 번째' });
+  const c = await rpc(P.b, 'write_guest', { target: id.c, p_text: '고마워' });
+  await rejects(rpc(U.coach, 'remove_guest', { guest_id: '00000000-0000-0000-0000-000000000000' }), /찾을 수 없어요/);
+  await rejects(rpc(P.a, 'remove_guest', { guest_id: c.id }), /지울 수 없어요/);   // 쓴 사람도, 주인도, 사범님도 아니면 못 지운다
+  assert.equal(await rpc(P.b, 'remove_guest', { guest_id: a.id }), photo);       // 주인이 지우면 사진 경로를 돌려준다(파일 정리용)
+  assert.equal(await rpc(P.c, 'remove_guest', { guest_id: b.id }), null);        // 쓴 사람
+  assert.equal(await rpc(U.coach, 'remove_guest', { guest_id: c.id }), null);    // 사범님
+  assert.equal((await as(U.coach, 'select id from guestbook where id = any($1)', [[a.id, b.id, c.id]])).length, 0);
+});

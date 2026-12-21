@@ -4,7 +4,7 @@ import { router, backLog, backInfo } from '../ui/router.js';
 import { APP_VERSION } from '../version.js';
 import { syncBarColor } from '../ui/theme.js';
 import { sheet, toast, confirm, stagger } from '../ui/motion.js';
-import { esc, on, avatar, header, emptyState, beltOptions } from '../ui/dom.js';
+import { esc, on, avatar, header, emptyState, beltOptions, profileLink } from '../ui/dom.js';
 import { GRADES, divisionOf, beltsFor } from '../core/catalog.js';
 import { relTime } from '../core/dates.js';
 import { state, refreshMe, isCoach } from '../state.js';
@@ -226,7 +226,7 @@ export function registerSettings() {
           ${notices.length ? `<div class="card flat" style="padding:4px 14px;margin-top:8px">${notices.map(n => `<div class="list-item"><span class="grow small">${esc(n.text)}</span><button class="btn ghost small" data-rmn="${n.id}">내리기</button></div>`).join('')}</div>` : ''}
           ${reports.length ? `<div class="section-title"><h2>신고된 글 <span class="tag red">${reports.length}</span></h2></div><div class="card flat" style="padding:4px 14px">${reports.map(r => `<div class="list-item"><span class="grow small">${esc(r.post.text || '(사진 글)')}</span><button class="btn ghost small" data-view="${r.post.id}">보기</button><button class="btn danger small" data-hide="${r.post.id}">숨기기</button></div>`).join('')}</div>` : ''}
           <div class="section-title"><h2>회원 (${all.length}명)</h2></div>
-          <div class="card flat" style="padding:4px 14px">${all.map(m => `<div class="list-item">${avatar(m.nickname, 32)}<div class="grow"><b>${esc(m.nickname)}</b> ${m.role === 'coach' ? '<span class="tag navy">사범</span>' : ''}<p class="tiny muted">${esc(m.grade)} · ${esc(m.cls)}</p></div>
+          <div class="card flat" style="padding:4px 14px">${all.map(m => `<div class="list-item">${profileLink(m, avatar(m.nickname, 32))}<div class="grow">${profileLink(m, `<b>${esc(m.nickname)}</b>`)} ${m.role === 'coach' ? '<span class="tag navy">사범</span>' : ''}<p class="tiny muted">${esc(m.grade)} · ${esc(m.cls)}</p></div>
             ${m.id !== state.me.id ? `<button class="btn ghost small" data-role="${m.id}" data-coach="${m.role === 'coach' ? 1 : ''}" data-name="${esc(m.nickname)}">${m.role === 'coach' ? '사범 해제' : '사범 지정'}</button><button class="btn ghost small" data-pin="${m.id}" data-name="${esc(m.nickname)}">PIN 초기화</button><button class="icon-btn" data-out="${m.id}" data-name="${esc(m.nickname)}" aria-label="내보내기" style="font-size:15px">✕</button>` : ''}</div>`).join('')}</div>
           <div class="section-title"><h2>가입 코드</h2></div>
           <div class="card flat row"><b class="grow" style="font-size:20px;letter-spacing:.1em">${esc(code)}</b><button class="btn ghost small" data-act="code">바꾸기</button></div>

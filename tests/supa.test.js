@@ -175,3 +175,51 @@ test('today counts students (not coaches) with a record dated today', async () =
   assert.deepEqual({ count: r.count, total: r.total, names: r.names }, { count: 1, total: 2, names: ['민준'] });
   assert.deepEqual(r.people.map(p => p.nickname), ['민준']);   // 홈 카드에 얼굴로 보여 줄 사람들
 });
+
+// ── 다른 사람 프로필 (서버 연결)
+const MEM = [
+  { id: 'm1', nickname: '관장님', grade: '사범', cls: '성인부', rank: '', role: 'coach', status: 'approved', created_at: 't', avatar: null },
+  { id: 'm2', nickname: '민준', grade: '고1', cls: '고등부', rank: '흰띠', role: 'member', status: 'approved', created_at: 't', avatar: 'm2/a.jpg' },
+];
+test('profile: member, cheer count (and whether I cheered today), messages with signed photos', async () => {
+  const { todayKST } = await import('../js/core/dates.js');
+  const c = fakeClient({
+    members: MEM,
+    profile_cheers: [{ member_id: 'm2', from_id: 'm1', day: todayKST() }, { member_id: 'm2', from_id: 'm9', day: '2026-01-01' }],
+    guestbook: [{ id: 'g1', owner_id: 'm2', member_id: 'm1', text: '멋져', photo: 'm1/p.jpg', created_at: 't2' }, { id: 'g2', owner_id: 'm1', member_id: 'm2', text: '남의 것', photo: null, created_at: 't1' }],
+  }, { me: () => ME });
+  const api = await createSupa({ client: c });
+  const p = await api.profiles.get('m2');
+  assert.equal(p.member.nickname, '민준'); assert.equal(p.member.avatarUrl, 'https://signed/m2/a.jpg');
+  assert.deepEqual(p.cheers, { total: 2, mine: true });
+  assert.equal(p.guest.length, 1);
+  assert.deepEqual({ ...p.guest[0], author: p.guest[0].author.nickname }, { id: 'g1', ownerId: 'm2', text: '멋져', photo: 'https://signed/m1/p.jpg', createdAt: 't2', author: '관장님', canRemove: true });
+  await assert.rejects(api.profiles.get('nobody'), /찾을 수 없어요/);
+});
+
+test('profile: cheer and write go through the server; a failed write removes the uploaded photo; remove cleans the file first', async () => {
+  const c = fakeClient({ members: MEM, guestbook: [{ id: 'g1', owner_id: 'm1', member_id: 'm2', text: 'x', photo: 'm2/p.jpg', created_at: 't' }] }, {
+    me: () => ME, cheer_member: a => ({ total: 3, already: false, a }),
+    write_guest: a => { if (a.p_text === 'bad') throw new Error('100자까지 남길 수 있어요'); return { id: 'g9', owner_id: a.target, member_id: 'm1', text: a.p_text, photo: a.p_photo, created_at: 't' }; },
+    remove_guest: () => 'm2/p.jpg',
+  });
+  const api = await createSupa({ client: c });
+  assert.equal((await api.profiles.cheer('m2')).total, 3);
+  assert.deepEqual(c.calls.find(x => x.rpc === 'cheer_member').args, { target: 'm2' });
+  const g = await api.profiles.write('m2', { text: '굿', photo: new Blob(['x'], { type: 'image/jpeg' }) });
+  assert.match(g.photo, /^https:\/\/signed\/m1\/.+\.jpg$/); assert.equal(g.author.nickname, '관장님');
+  await assert.rejects(api.profiles.write('m2', { text: 'bad', photo: new Blob(['x'], { type: 'image/jpeg' }) }), /100자/);
+  assert.equal(c.rec.removed.length, 1, 'photo of the failed message is removed');
+  await api.profiles.remove('g1');
+  assert.deepEqual(c.rec.removed.slice(1), ['m2/p.jpg']);
+  assert.ok(c.calls.some(x => x.rpc === 'remove_guest'));
+});
+
+test('profile: a member\'s recent records come from their own posts only', async () => {
+  const c = fakeClient({ members: MEM, posts: [
+    { id: 'a', member_id: 'm2', text: '', photos: [], workout: { kind: 'kick', amount: 100, unit: 'reps' }, created_at: 't2', cheers: [], comments: [{ count: 0 }] },
+    { id: 'b', member_id: 'm1', text: '', photos: [], workout: { kind: 'kick', amount: 50, unit: 'reps' }, created_at: 't1', cheers: [], comments: [{ count: 0 }] }] }, { me: () => ME });
+  const api = await createSupa({ client: c });
+  const list = await api.posts.byMember('m2');
+  assert.deepEqual(list.map(p => p.id), ['a']);
+});

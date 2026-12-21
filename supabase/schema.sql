@@ -151,6 +151,26 @@ create table if not exists notifications (
   created_at timestamptz not null default now()
 );
 
+-- 다른 사람 프로필: 응원하기(한 사람에게 하루 한 번) · 한 줄 남기기(짧은 글 + 사진 한 장)
+alter table notifications drop constraint if exists notifications_kind_check;
+alter table notifications add constraint notifications_kind_check check (kind in ('cheer', 'comment', 'invite', 'pcheer', 'guest'));
+create table if not exists profile_cheers (
+  member_id uuid not null references members on delete cascade,   -- 응원받은 사람
+  from_id uuid not null references members on delete cascade,
+  day date not null,
+  created_at timestamptz not null default now(),
+  primary key (member_id, from_id, day)
+);
+create table if not exists guestbook (
+  id uuid primary key default gen_random_uuid(),
+  owner_id uuid not null references members on delete cascade,    -- 프로필 주인
+  member_id uuid not null references members on delete cascade,   -- 남긴 사람
+  text text not null check (char_length(text) between 1 and 100),
+  photo text,
+  created_at timestamptz not null default now()
+);
+create index if not exists guestbook_owner_idx on guestbook (owner_id, created_at desc);
+
 -- 로그인·가입 코드 실패 기록(잠금·과다 시도 막기). 하루 지난 기록은 지운다.
 create table if not exists auth_fails (
   id bigserial primary key,
@@ -718,6 +738,47 @@ begin
     from reports r join posts p on p.id = r.post_id where not p.hidden), '[]'::jsonb);
 end $$;
 
+-- ── 프로필: 응원하기 · 한 줄 남기기
+create or replace function cheer_member(target uuid) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare m members := _approved(); fresh boolean;
+begin
+  if not exists (select 1 from members where id = target and status = 'approved') then raise exception '회원을 찾을 수 없어요'; end if;
+  if target = m.id then raise exception '나 자신은 응원할 수 없어요'; end if;
+  insert into profile_cheers (member_id, from_id, day) values (target, m.id, kst_today()) on conflict do nothing;
+  fresh := found;
+  if fresh then perform _notify(target, 'pcheer', null, m.id); end if;
+  return jsonb_build_object('total', (select count(*) from profile_cheers where member_id = target), 'already', not fresh);
+end $$;
+
+create or replace function write_guest(target uuid, p_text text, p_photo text default null) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare m members := _approved(); t text := trim(coalesce(p_text, '')); g guestbook;
+begin
+  if not exists (select 1 from members where id = target and status = 'approved') then raise exception '회원을 찾을 수 없어요'; end if;
+  if target = m.id then raise exception '나 자신에게는 남길 수 없어요'; end if;
+  if t = '' then raise exception '한 줄을 적어 주세요'; end if;
+  if char_length(t) > 100 then raise exception '100자까지 남길 수 있어요'; end if;
+  if p_photo is not null and p_photo !~ ('^' || m.id::text || '/[0-9a-f-]{36}\.jpg$') then raise exception '사진 경로가 올바르지 않아요'; end if;
+  if (select count(*) from guestbook where owner_id = target and member_id = m.id
+      and created_at >= (kst_today()::timestamp at time zone 'Asia/Seoul')) >= 5 then
+    raise exception '오늘은 이 친구에게 충분히 남겼어요. 내일 또 남겨 주세요';
+  end if;
+  insert into guestbook (owner_id, member_id, text, photo) values (target, m.id, t, p_photo) returning * into g;
+  perform _notify(target, 'guest', g.id, m.id);
+  return to_jsonb(g);
+end $$;
+
+-- 남긴 사람 · 프로필 주인 · 사범님만 지운다. 사진 경로를 돌려줘서 앱이 파일도 지운다.
+create or replace function remove_guest(guest_id uuid) returns text language plpgsql security definer set search_path = public, extensions as $$
+declare m members := _approved(); g guestbook;
+begin
+  select * into g from guestbook where id = guest_id;
+  if g.id is null then raise exception '글을 찾을 수 없어요'; end if;
+  if g.member_id <> m.id and g.owner_id <> m.id and m.role <> 'coach' then raise exception '이 글은 지울 수 없어요'; end if;
+  delete from guestbook where id = g.id;
+  return g.photo;
+end $$;
+
 -- 한 사람이 사진을 끝없이 올려 저장 공간을 채우지 못하게(글 4장 × 125개 분량)
 create or replace function photo_quota_ok() returns boolean language plpgsql stable security definer set search_path = public, extensions as $$
 begin
@@ -741,11 +802,13 @@ alter table notices enable row level security;
 alter table notifications enable row level security;
 alter table auth_fails enable row level security;
 alter table feedback enable row level security;
+alter table profile_cheers enable row level security;
+alter table guestbook enable row level security;
 
 -- 직접 쓰기는 막고 읽기만 허용. pin_hash 같은 열은 아예 못 읽게 열 단위로 권한을 준다.
 revoke all on all tables in schema public from anon, authenticated;
 grant select (id, nickname, grade, cls, rank, role, status, created_at, avatar) on members to authenticated;
-grant select on challenges, participations, entries, posts, cheers, comments, notices, notifications, feedback to authenticated;
+grant select on challenges, participations, entries, posts, cheers, comments, notices, notifications, feedback, profile_cheers, guestbook to authenticated;
 
 drop policy if exists r_members on members;
 create policy r_members on members for select to authenticated using (is_approved() or id = current_member_id());
@@ -767,9 +830,13 @@ drop policy if exists r_notifs on notifications;
 create policy r_notifs on notifications for select to authenticated using (member_id = current_member_id());
 drop policy if exists r_feedback on feedback;
 create policy r_feedback on feedback for select to authenticated using (is_coach());
+drop policy if exists r_pcheers on profile_cheers;
+create policy r_pcheers on profile_cheers for select to authenticated using (is_approved());
+drop policy if exists r_guest on guestbook;
+create policy r_guest on guestbook for select to authenticated using (is_approved());
 
 -- 서버 설정 버전 (앱의 js/version.js SCHEMA_VERSION 과 같아야 한다). 낮으면 앱이 사범님께 이 파일을 다시 실행하라고 알려 준다.
-create or replace function schema_version() returns int language sql immutable as $$ select 21 $$;
+create or replace function schema_version() returns int language sql immutable as $$ select 22 $$;
 
 revoke all on all functions in schema public from public, anon;
 grant execute on all functions in schema public to authenticated;
@@ -803,7 +870,8 @@ begin
       and public.photo_quota_ok())$p$;
   execute 'drop policy if exists horim_photos_delete on storage.objects';
   execute $p$create policy horim_photos_delete on storage.objects for delete to authenticated
-    using (bucket_id = 'photos' and ((storage.foldername(name))[1] = public.current_member_id()::text or public.is_coach()))$p$;
+    using (bucket_id = 'photos' and ((storage.foldername(name))[1] = public.current_member_id()::text or public.is_coach()
+      or exists (select 1 from public.guestbook g where g.photo = name and g.owner_id = public.current_member_id())))$p$;
 end
 $storage$;
 

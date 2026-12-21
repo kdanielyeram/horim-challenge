@@ -180,6 +180,7 @@ export function registerBoard() {
               <div><span>${esc(me.cls)} 순위</span><b>${myRank ? `<i data-n="${myRank}">0</i>위` : '-'}</b></div>
             </div>
             <button class="ms-line" data-go-tab="challenge"><span class="lbl">챌린지</span><span class="grow">🏅 <b>${success.length}번 성공</b>${mates.size ? ` <span class="muted small">${mates.size}명과 함께</span>` : ''}</span><span class="more">보기 ›</span></button>
+            <button class="ms-line" data-act="my-profile"><span class="lbl">응원</span><span class="grow">🔥 <b>받은 응원 · 한 줄</b></span><span class="more">내 프로필 ›</span></button>
             <button class="ms-line" data-go-tab="record"><span class="lbl">점수</span><span class="grow">🐯 <b>${monthPts}점</b> <span class="muted small">이번 달</span></span><span class="more">기록 ›</span></button>
           </section>
 
@@ -214,6 +215,7 @@ export function registerBoard() {
       }
       on(el, '[data-go-tab]', 'click', (e, b) => router.tab(b.dataset.goTab));
       on(el, '[data-act=notices]', 'click', () => router.go('notices'));
+      on(el, '[data-act=my-profile]', 'click', () => router.go('profile', { id: state.me.id }));
       on(el, '[data-notice]', 'click', (e, b) => router.go('notice', { id: b.dataset.notice }));
       on(el, '[data-part]', 'click', (e, b) => router.go('challenge-detail', { partId: b.dataset.part }));
       bus.addEventListener('changed', refresh);

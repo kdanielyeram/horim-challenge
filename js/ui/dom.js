@@ -25,6 +25,9 @@ export function avatar(name = '?', size = 36, url = null) {
   return `<span class="avatar" style="--s:${size}px;--h:${hue}" aria-hidden="true">${esc(n.slice(0, 1))}</span>`;
 }
 
+// 누르면 그 사람 프로필이 열리는 이름·얼굴 (screens/profile.js 가 data-profile 을 받아 연다)
+export const profileLink = (m, inner) => (m?.id ? `<span class="pf-link" data-profile="${esc(m.id)}" role="button" tabindex="0" aria-label="${esc(m.nickname)} 프로필">${inner}</span>` : inner);
+
 export function header({ title = '', back = false, right = '' } = {}) {
   return `<header class="topbar ${back ? 'with-back' : ''}">
     ${back ? '<button class="icon-btn back-btn" data-act="back" aria-label="뒤로">‹</button>' : ''}
