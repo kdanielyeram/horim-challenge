@@ -837,6 +837,14 @@ alter table push_subs enable row level security;
 revoke all on all tables in schema public from anon, authenticated;
 grant select (id, nickname, grade, cls, rank, role, status, created_at, avatar) on members to authenticated;
 grant select on challenges, participations, entries, posts, cheers, comments, notices, notifications, feedback, profile_cheers, guestbook to authenticated;
+-- 폰 알림 함수(서버 전용 비밀 키 = service_role)가 읽고 표시할 수 있는 것만. 새 프로젝트는 자동 권한이 없어서 직접 준다.
+do $grant_sr$ begin
+  if exists (select 1 from pg_roles where rolname = 'service_role') then
+    grant select (id, member_id, kind, from_id, ref_id, created_at, pushed_at), update (pushed_at) on notifications to service_role;
+    grant select (id, nickname) on members to service_role;
+    grant select, delete on push_subs to service_role;
+  end if;
+end $grant_sr$;
 
 drop policy if exists r_members on members;
 create policy r_members on members for select to authenticated using (is_approved() or id = current_member_id());
