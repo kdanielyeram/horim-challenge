@@ -61,7 +61,7 @@ const send = (method, params = {}, sessionId) => new Promise((resolve, reject) =
 
 const problems = [];
 const done = async code => { try { ws.close(); } catch { /* */ } chrome.kill(); server.close(); await rm(profile, { recursive: true, force: true }).catch(() => {}); process.exit(code); };
-const timer = setTimeout(() => { console.error('검사가 너무 오래 걸려서 멈췄어요'); done(2); }, 300000);
+const timer = setTimeout(() => { console.error('검사가 너무 오래 걸려서 멈췄어요'); done(2); }, 480000);   // 화면이 늘어 8분까지
 
 try {
   for (const scheme of ['light', 'dark']) {

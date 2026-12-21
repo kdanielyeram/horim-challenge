@@ -494,3 +494,24 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 .pf-guest > .pf-link, .comment > .pf-link { align-self: flex-start; }
 .pf-actions .pf-pending { grid-column: 1 / -1; text-align: center; line-height: 1.5; }
 .draft-bar { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:8px 12px; margin-bottom:10px; border-radius:12px; background: var(--surface-2); color: var(--text-2); font-size:13px; }
+/* 홈 머리글: 인사말 둘째 줄(이름) 한가운데에 맞춘 같은 크기(38) · 같은 간격(8) 세 칸. 프로필 사진이 맨 끝을 잡아 준다 */
+.home-top { align-items: flex-end; }
+.home-top .topbar-right { gap: 8px; margin-bottom: -1px; }
+.home-top .top-ic { width: 38px; height: 38px; }
+.home-top .top-ic svg { width: 20px; height: 20px; }
+.home-top .top-ic .badge-dot { top: 8px; right: 8px; }
+.home-top .me-btn { width: 38px; height: 38px; margin-left: 0; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--line, rgba(0,0,0,.06)); }
+.home-top .me-btn .avatar { box-shadow: 0 0 0 1px var(--line, rgba(0,0,0,.06)); }
+/* 켜기/끄기 스위치 · 알림 설정 */
+.switch { flex: none; width: 50px; height: 30px; border-radius: 999px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line, rgba(0,0,0,.08)); position: relative; transition: background .2s; }
+.switch i { position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.25); transition: transform .22s var(--ease-out, ease); }
+.switch[aria-checked="true"] { background: var(--accent); box-shadow: none; }
+.switch[aria-checked="true"] i { transform: translateX(20px); }
+.switch:disabled { opacity: .45; }
+.switch[aria-busy="true"] { opacity: .7; }
+.nset-card { padding: 2px 14px; }
+.nset-row { display: flex; align-items: center; gap: 12px; padding: 13px 0; }
+.nset-row + .nset-row { border-top: 1px solid var(--line, rgba(0,0,0,.06)); }
+.nset-row .em { font-size: 22px; width: 28px; text-align: center; flex: none; }
+.nset-row b { font-size: 15px; }
+.nset-row p { margin-top: 2px; line-height: 1.45; }

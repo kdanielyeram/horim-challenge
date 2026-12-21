@@ -373,6 +373,17 @@ export async function createSupa({ url, key, client } = {}) {
       remove: id => call('remove_notice', { notice_id: id }),
     },
 
+    // 알림 켜기/끄기(종류별: cheer · talk · invite · partner) · 이 폰의 푸시 주소 등록/해제
+    notifPrefs: {
+      get: async () => (await call('get_notif_prefs')) || [],
+      set: async (group, on) => (await call('set_notif_pref', { p_group: group, p_on: !!on })) || [],
+    },
+    push: {
+      supported: true,
+      save: sub => call('save_push_sub', { p_endpoint: sub.endpoint, p_p256dh: sub.keys?.p256dh || '', p_auth: sub.keys?.auth || '' }),
+      remove: endpoint => call('remove_push_sub', { p_endpoint: endpoint }),
+    },
+
     notifs: {
       async list() {
         const [list, members] = await Promise.all([rows(sb.from('notifications').select('*').order('created_at', { ascending: false }).limit(100)), memberMap()]);

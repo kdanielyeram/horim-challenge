@@ -24,7 +24,7 @@ export function registerHome() {
       let lastPoints = new Map();
 
       el.innerHTML = `
-        <header class="topbar"><div class="grow"><p class="small muted hello-date"></p><h1 class="hello-name"></h1></div>
+        <header class="topbar home-top"><div class="grow"><p class="small muted hello-date"></p><h1 class="hello-name"></h1></div>
           <div class="topbar-right"><button class="icon-btn top-ic" data-act="notices" aria-label="공지사항"><svg viewBox="0 0 24 24"><path d="M4 10v4a1 1 0 0 0 1 1h2.5L15 19V5L7.5 9H5a1 1 0 0 0-1 1z"/><path d="M7.5 15l1 4.2"/><path d="M18.5 9.5a3.5 3.5 0 0 1 0 5"/></svg><span class="badge-dot nb-dot hidden"></span></button>
             <button class="icon-btn top-ic" data-act="notifs" aria-label="알림"><svg viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span class="badge-dot nf-dot hidden"></span></button>
             <button class="me-btn" data-act="me" aria-label="내 현황"></button></div></header>
@@ -52,7 +52,7 @@ export function registerHome() {
         $('.hello-name').innerHTML = `<span>${esc(nm)}${/님$/.test(nm) ? '' : '님'},</span> <span class="nowrap">오늘도 한 판!</span>`;   // 줄이 바뀌면 이름 뒤에서
         const ns = await api.notifs.list();
         $('.nf-dot').classList.toggle('hidden', !ns.some(n => !n.read));
-        $('.me-btn').innerHTML = avatar(nm, 34, state.me.avatarUrl);
+        $('.me-btn').innerHTML = avatar(nm, 38, state.me.avatarUrl);
       };
 
       const paintBanners = async () => {

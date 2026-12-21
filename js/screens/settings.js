@@ -60,7 +60,8 @@ export function registerSettings() {
           <div class="section-title"><h2>내 계정</h2></div>
           <div class="card flat" style="padding:0 14px">
             <button class="menu-item" data-go="settings-profile">내 정보 고치기</button>
-            <button class="menu-item" data-go="settings-pin">PIN 바꾸기</button></div>
+            <button class="menu-item" data-go="settings-pin">PIN 바꾸기</button>
+            <button class="menu-item" data-go="notif-settings">🔔 알림 설정</button></div>
           <div class="section-title"><h2>화면</h2></div>
           <div class="seg" data-seg="theme"><span class="seg-pill"></span><button data-v="system" class="${theme === 'system' ? 'on' : ''}">기기 설정</button><button data-v="light" class="${theme === 'light' ? 'on' : ''}">밝게</button><button data-v="dark" class="${theme === 'dark' ? 'on' : ''}">어둡게</button></div>
           <div class="section-title"><h2>정보</h2></div>

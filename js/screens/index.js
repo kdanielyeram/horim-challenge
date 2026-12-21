@@ -5,6 +5,7 @@ import { registerCommunity } from './community.js';
 import { registerSettings } from './settings.js';
 import { registerBoard } from './board.js';
 import { registerProfile } from './profile.js';
+import { registerNotify } from './notify.js';
 
 export function registerScreens() {
   registerHome();
@@ -14,4 +15,5 @@ export function registerScreens() {
   registerSettings();
   registerBoard();
   registerProfile();
+  registerNotify();
 }

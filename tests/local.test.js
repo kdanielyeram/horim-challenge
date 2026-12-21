@@ -542,3 +542,33 @@ test('profile (demo): a member\'s recent records, and nothing left behind after 
   assert.equal(p.guest.length, 0); assert.equal(p.cheers.total, 0);
   await assert.rejects(api.profiles.get(kid.id), /찾을 수 없어요/);
 });
+
+test('demo: a partner hears when I record (once a day), switches turn kinds off, phone push is not offered', async () => {
+  const { api, kid } = await setup();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  await api.challenges.create({ ...daily, mode: 'total', target: 300 }, { inviteIds: [kid.id], startOption: 'today' });
+  await api.auth.logout();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  const [x] = await api.challenges.myParticipations();
+  await api.challenges.respond(x.part.id, true, 'today');
+  await api.entries.add({ partId: x.part.id, date: '2026-12-20', amount: 30 });
+  await api.entries.add({ partId: x.part.id, date: '2026-12-20', amount: 10 });
+  assert.deepEqual(await api.notifPrefs.get(), []);
+  assert.deepEqual(await api.notifPrefs.set('invite', false), ['invite']);
+  await assert.rejects(api.notifPrefs.set('nope', false), /알림 종류/);
+  assert.equal(api.push.supported, false);
+  await api.auth.logout();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  const partner = (await api.notifs.list()).filter(n => n.kind === 'partner');
+  assert.equal(partner.length, 1);
+  assert.equal(partner[0].from.nickname, '민준');
+  await api.notifPrefs.set('partner', false);
+  await api.challenges.create({ ...daily }, { inviteIds: [kid.id], startOption: 'today' });
+  const [mine] = (await api.challenges.myParticipations()).filter(m => m.ch.mode === 'total');
+  await api.entries.add({ partId: mine.part.id, date: '2026-12-20', amount: 5 });
+  await api.auth.logout();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  const kidN = await api.notifs.list();
+  assert.equal(kidN.filter(n => n.kind === 'invite').length, 1);    // 끄기 전에 온 것만(두 번째 초대는 안 옴)
+  assert.equal(kidN.filter(n => n.kind === 'partner').length, 1);   // 관장님 기록은 민준에게 간다
+});

@@ -1,6 +1,6 @@
 // 오프라인에서도 앱 화면이 열리게 하는 서비스 워커.
 // 앱 파일을 고치면 VERSION 숫자를 올려야 새 버전이 퍼져요.
-const VERSION = 'horimch-v31';
+const VERSION = 'horimch-v32';
 const SHELL = [
   './',
   './assets/logo-black.png',
@@ -28,6 +28,8 @@ const SHELL = [
   './js/core/nav.js',
   './js/core/where.js',
   './js/core/faces.js',
+  './js/ui/push.js',
+  './js/screens/notify.js',
   './js/core/scoring.js',
   './js/data/api.js',
   './js/data/local.js',
@@ -80,4 +82,27 @@ self.addEventListener('fetch', e => {
     if (r.ok) cache.put(e.request, r.clone());
     return r;
   }));
+});
+
+// 폰 알림(푸시): 서버가 보낸 내용을 알림으로 띄운다. 누르면 앱을 열고(이미 열려 있으면 앞으로) 알림 목록으로 간다.
+self.addEventListener('push', e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data?.text() || '' }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'HORIM Challenge', {
+    body: d.body || '새 알림이 있어요',
+    icon: './icons/icon-192.png',
+    tag: d.tag || undefined,
+    renotify: !!d.tag,
+    data: { url: d.url || './?open=notifs' },
+  }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const url = new URL(e.notification.data?.url || './?open=notifs', self.registration.scope).href;
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const w = wins.find(c => c.url.startsWith(self.registration.scope));
+    if (w) { await w.focus(); w.postMessage({ horim: 'open', to: 'notifs' }); return; }
+    await self.clients.openWindow(url);
+  })());
 });

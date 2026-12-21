@@ -368,18 +368,23 @@ export function registerCommunity() {
   router.register('notifs', {
     tabbar: false,
     render(el) {
-      el.innerHTML = `${header({ title: '알림', back: true })}<div class="card flat list nlist" style="padding:4px 14px"></div>`;
+      el.innerHTML = `${header({ title: '알림', back: true, right: '<button class="link" data-act="nset">설정</button>' })}<div class="card flat list nlist" style="padding:4px 14px"></div>`;
       el.querySelector('[data-act=back]').onclick = () => router.back();
       api.notifs.list().then(ns => {
-        const txt = { cheer: '님이 내 글을 응원했어요 👊', comment: '님이 댓글을 남겼어요 💬', invite: '님이 챌린지를 걸었어요 🥋', pcheer: '님이 나를 응원했어요 🔥', guest: '님이 내 프로필에 한 줄을 남겼어요 ✍️' };
+        const txt = { cheer: '님이 내 글을 응원했어요 👊', comment: '님이 댓글을 남겼어요 💬', invite: '님이 챌린지를 걸었어요 🥋', pcheer: '님이 나를 응원했어요 🔥', guest: '님이 내 프로필에 한 줄을 남겼어요 ✍️', partner: '님이 같이 하는 챌린지를 기록했어요 🔥' };
         el.querySelector('.nlist').innerHTML = ns.length ? ns.map(n => `<button class="list-item" data-kind="${n.kind}" data-ref="${n.refId}" style="width:100%;text-align:left;${n.read ? '' : 'font-weight:700'}">${avatar(n.from?.nickname || '?', 34)}
           <div class="grow"><p class="small">${esc(n.from?.nickname || '누군가')}${txt[n.kind] || ''}</p><p class="tiny faint">${relTime(n.createdAt)}</p></div>${n.read ? '' : '<span class="badge-dot" style="position:static"></span>'}</button>`).join('')
           : emptyState('새 알림이 없어요');
         stagger(el.querySelector('.nlist').children);
         api.notifs.markRead();
       });
-      on(el, '[data-kind]', 'click', (e, b) => {
+      on(el, '[data-act=nset]', 'click', () => router.go('notif-settings'));
+      on(el, '[data-kind]', 'click', async (e, b) => {
         if (b.dataset.kind === 'invite') router.tab('challenge');
+        else if (b.dataset.kind === 'partner') {   // 그 챌린지의 내 화면으로(이미 끝났거나 나갔으면 챌린지 탭)
+          const mine = (await api.challenges.myParticipations().catch(() => [])).find(x => x.ch.id === b.dataset.ref);
+          if (mine) router.go('challenge-detail', { partId: mine.part.id }); else router.tab('challenge');
+        }
         else if (b.dataset.kind === 'pcheer' || b.dataset.kind === 'guest') router.go('profile', { id: state.me.id });
         else router.go('post', { id: b.dataset.ref });
       });

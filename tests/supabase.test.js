@@ -531,3 +531,63 @@ test('guestbook: the writer, the profile owner or a coach may remove a message; 
   assert.equal(await rpc(U.coach, 'remove_guest', { guest_id: c.id }), null);    // 사범님
   assert.equal((await as(U.coach, 'select id from guestbook where id = any($1)', [[a.id, b.id, c.id]])).length, 0);
 });
+
+test('partner: friends in a small shared challenge hear when I record (once a day each), and can switch it off', async () => {
+  const id = await profileMembers();
+  const ch = await rpc(P.a, 'create_challenge', { ch: { exercise: '버피', unit: 'reps', mode: 'total', target: 500, days: 10 }, invite_ids: `{${id.b},${id.c}}` });
+  for (const k of ['b', 'c']) {
+    const [p] = await as(P[k], 'select id from participations where challenge_id = $1 and member_id = $2', [ch.id, id[k]]);
+    await rpc(P[k], 'respond_invite', { part_id: p.id, accept: true });
+  }
+  const partOf = async k => (await as(P[k], 'select id from participations where challenge_id = $1 and member_id = $2', [ch.id, id[k]]))[0].id;
+  const today = (await as(P.a, 'select kst_today() as d'))[0].d;
+  const heard = async k => (await as(P[k], `select from_id from notifications where kind = 'partner' and ref_id = $1 order by created_at`, [ch.id])).map(n => n.from_id);
+  await rpc(P.b, 'add_entry', { part_id: await partOf('b'), d: today, amount: 30 });
+  await rpc(P.b, 'add_entry', { part_id: await partOf('b'), d: today, amount: 20 });   // 같은 날 또 기록해도 한 번만
+  assert.deepEqual(await heard('a'), [id.b]);
+  assert.deepEqual(await heard('c'), [id.b]);
+  assert.deepEqual(await heard('b'), []);                                               // 나 자신에게는 안 간다
+  await rpc(P.c, 'set_notif_pref', { p_group: 'partner', p_on: false });
+  assert.deepEqual(await rpc(P.c, 'get_notif_prefs'), ['partner']);
+  await rpc(P.a, 'add_entry', { part_id: await partOf('a'), d: today, amount: 40 });
+  assert.deepEqual(await heard('b'), [id.a]);
+  assert.deepEqual(await heard('c'), [id.b]);                                           // 끈 사람은 안 받는다
+  await rpc(P.c, 'set_notif_pref', { p_group: 'partner', p_on: true });
+  assert.deepEqual(await rpc(P.c, 'get_notif_prefs'), []);
+  await rejects(rpc(P.c, 'set_notif_pref', { p_group: 'nope', p_on: false }), /알림 종류/);
+});
+
+test('partner: a big class challenge does not ping everyone', async () => {
+  const id = await profileMembers();
+  const [{ n }] = await as(U.coach, `select count(*)::int as n from members where status = 'approved'`);
+  assert.ok(n > 11, '반 전체 챌린지가 커야 의미 있는 검사');
+  const ch = await rpc(U.coach, 'challenge_class', { ch: { exercise: '줄넘기', unit: 'reps', mode: 'total', target: 1000, days: 7 }, target_cls: '전체' });
+  const parts = {};
+  for (const k of ['a', 'b']) {
+    const [p] = await as(P[k], 'select id from participations where challenge_id = $1 and member_id = $2', [ch.id, id[k]]);
+    await rpc(P[k], 'respond_invite', { part_id: p.id, accept: true });
+    parts[k] = p.id;
+  }
+  await rpc(P.a, 'add_entry', { part_id: parts.a, d: (await as(P.a, 'select kst_today() as d'))[0].d, amount: 100 });
+  assert.equal((await as(P.b, `select 1 from notifications where kind = 'partner' and ref_id = $1`, [ch.id])).length, 0);
+});
+
+test('notification switches cover cheers/messages/invites; phone push subscriptions are private to their owner', async () => {
+  const id = await profileMembers();
+  await rpc(P.b, 'set_notif_pref', { p_group: 'cheer', p_on: false });
+  const before = (await as(P.b, `select 1 from notifications where kind = 'pcheer'`)).length;
+  await rpc(P.c, 'cheer_member', { target: id.b });
+  assert.equal((await as(P.b, `select 1 from notifications where kind = 'pcheer'`)).length, before);
+  await rpc(P.b, 'set_notif_pref', { p_group: 'cheer', p_on: true });
+  await rejects(rpc(P.a, 'save_push_sub', { p_endpoint: 'http://evil.example/x', p_p256dh: 'k', p_auth: 'a' }), /알림 주소/);
+  await rpc(P.a, 'save_push_sub', { p_endpoint: 'https://fcm.googleapis.com/fcm/send/abc', p_p256dh: 'BKEY', p_auth: 'AUTH' });
+  await rpc(P.a, 'save_push_sub', { p_endpoint: 'https://fcm.googleapis.com/fcm/send/abc', p_p256dh: 'BKEY2', p_auth: 'AUTH2' });   // 같은 폰 다시 등록 = 고쳐 쓰기
+  const rows = (await db.query(`select member_id, p256dh from push_subs`)).rows;
+  assert.deepEqual(rows, [{ member_id: id.a, p256dh: 'BKEY2' }]);
+  await rejects(as(P.a, 'select * from push_subs'), /permission denied/);                 // 앱에서 직접 읽을 수 없다
+  await rpc(P.b, 'remove_push_sub', { p_endpoint: 'https://fcm.googleapis.com/fcm/send/abc' });   // 남의 것은 못 지운다
+  assert.equal((await db.query(`select 1 from push_subs`)).rows.length, 1);
+  await rpc(P.a, 'remove_push_sub', { p_endpoint: 'https://fcm.googleapis.com/fcm/send/abc' });
+  assert.equal((await db.query(`select 1 from push_subs`)).rows.length, 0);
+  assert.equal((await db.query(`select column_name from information_schema.columns where table_name = 'notifications' and column_name = 'pushed_at'`)).rows.length, 1);
+});

@@ -153,7 +153,7 @@ create table if not exists notifications (
 
 -- 다른 사람 프로필: 응원하기(한 사람에게 하루 한 번) · 한 줄 남기기(짧은 글 + 사진 한 장)
 alter table notifications drop constraint if exists notifications_kind_check;
-alter table notifications add constraint notifications_kind_check check (kind in ('cheer', 'comment', 'invite', 'pcheer', 'guest'));
+alter table notifications add constraint notifications_kind_check check (kind in ('cheer', 'comment', 'invite', 'pcheer', 'guest', 'partner'));
 create table if not exists profile_cheers (
   member_id uuid not null references members on delete cascade,   -- 응원받은 사람
   from_id uuid not null references members on delete cascade,
@@ -172,6 +172,21 @@ create table if not exists guestbook (
 create index if not exists guestbook_owner_idx on guestbook (owner_id, created_at desc);
 
 -- 로그인·가입 코드 실패 기록(잠금·과다 시도 막기). 하루 지난 기록은 지운다.
+-- 알림 설정과 폰 알림(푸시). 종류별로 끌 수 있고(끈 종류는 알림 자체를 만들지 않는다), 폰마다 푸시 주소를 둔다.
+alter table notifications add column if not exists pushed_at timestamptz;   -- 폰으로 보낸 때(두 번 보내지 않게)
+create table if not exists notif_prefs (
+  member_id uuid primary key references members on delete cascade,
+  off text[] not null default '{}'   -- 끈 알림 종류: cheer(응원) · talk(댓글·한 줄) · invite(받은 챌린지) · partner(함께 하는 친구 기록)
+);
+create table if not exists push_subs (
+  endpoint text primary key check (endpoint like 'https://%' and char_length(endpoint) <= 1000),
+  member_id uuid not null references members on delete cascade,
+  p256dh text not null check (char_length(p256dh) <= 200),
+  auth text not null check (char_length(auth) <= 100),
+  created_at timestamptz not null default now()
+);
+create index if not exists push_subs_member_idx on push_subs (member_id);
+
 create table if not exists auth_fails (
   id bigserial primary key,
   auth_uid uuid,
@@ -225,8 +240,12 @@ begin
   if pin is null or pin !~ '^[0-9]{4}$' then raise exception 'PIN은 숫자 4자리예요'; end if;
 end $$;
 
+create or replace function _notif_group(k text) returns text language sql immutable as
+$$ select case k when 'pcheer' then 'cheer' when 'comment' then 'talk' when 'guest' then 'talk' else k end $$;
 create or replace function _notify(target uuid, k text, ref uuid, src uuid) returns void language sql security definer set search_path = public, extensions as
-$$ insert into notifications (member_id, kind, ref_id, from_id) select target, k, ref, src where target is distinct from src $$;
+$$ insert into notifications (member_id, kind, ref_id, from_id) select target, k, ref, src
+   where target is distinct from src
+     and not exists (select 1 from notif_prefs p where p.member_id = target and _notif_group(k) = any (p.off)) $$;
 
 -- 실패를 남긴다
 create or replace function _fail(p_kind text, p_key text) returns void language sql security definer set search_path = public, extensions as $$
@@ -490,6 +509,13 @@ begin
   end if;
   insert into entries (participation_id, member_id, date, amount, memo, late)
   values (p.id, m.id, d, amt, left(coalesce(memo, ''), 80), d < today) returning * into e;
+  -- 함께 하는 친구들에게 알림(10명 이하 챌린지만 · 친구마다 하루 한 번). 반 전체 챌린지는 조용히.
+  if (select count(*) from participations q where q.challenge_id = c.id and q.status <> 'declined') <= 10 then
+    perform _notify(q.member_id, 'partner', c.id, m.id) from participations q
+    where q.challenge_id = c.id and q.status = 'active' and q.member_id <> m.id
+      and not exists (select 1 from notifications n where n.member_id = q.member_id and n.kind = 'partner' and n.ref_id = c.id
+                        and n.from_id = m.id and (n.created_at at time zone 'Asia/Seoul')::date = today);
+  end if;
   -- 커뮤니티에 저절로 올라간다
   insert into posts (member_id, text, workout, work_date, entry_id)
   values (m.id, e.memo, jsonb_build_object('kind', 'challenge', 'label', left(coalesce(nullif(c.title, ''), c.exercise), 60),
@@ -804,6 +830,8 @@ alter table auth_fails enable row level security;
 alter table feedback enable row level security;
 alter table profile_cheers enable row level security;
 alter table guestbook enable row level security;
+alter table notif_prefs enable row level security;
+alter table push_subs enable row level security;
 
 -- 직접 쓰기는 막고 읽기만 허용. pin_hash 같은 열은 아예 못 읽게 열 단위로 권한을 준다.
 revoke all on all tables in schema public from anon, authenticated;
@@ -835,8 +863,46 @@ create policy r_pcheers on profile_cheers for select to authenticated using (is_
 drop policy if exists r_guest on guestbook;
 create policy r_guest on guestbook for select to authenticated using (is_approved());
 
+-- ───────────────────────── 알림 설정 · 폰 알림
+create or replace function get_notif_prefs() returns text[] language sql security definer set search_path = public, extensions as
+$$ select coalesce((select off from notif_prefs where member_id = current_member_id()), '{}') $$;
+create or replace function set_notif_pref(p_group text, p_on boolean) returns text[] language plpgsql security definer set search_path = public, extensions as $$
+declare m members := _approved(); res text[];
+begin
+  if p_group not in ('cheer', 'talk', 'invite', 'partner') then raise exception '알림 종류가 올바르지 않아요'; end if;
+  insert into notif_prefs (member_id, off) values (m.id, case when p_on then '{}' else array[p_group] end)
+  on conflict (member_id) do update set off = case when p_on then array_remove(notif_prefs.off, p_group)
+    else array(select distinct x from unnest(array_append(notif_prefs.off, p_group)) x) end
+  returning off into res;
+  return res;
+end $$;
+create or replace function save_push_sub(p_endpoint text, p_p256dh text, p_auth text) returns void language plpgsql security definer set search_path = public, extensions as $$
+declare m members := _approved();
+begin
+  if p_endpoint is null or p_endpoint not like 'https://%' or char_length(p_endpoint) > 1000 then raise exception '알림 주소가 올바르지 않아요'; end if;
+  insert into push_subs (endpoint, member_id, p256dh, auth) values (p_endpoint, m.id, left(p_p256dh, 200), left(p_auth, 100))
+  on conflict (endpoint) do update set member_id = excluded.member_id, p256dh = excluded.p256dh, auth = excluded.auth, created_at = now();
+end $$;
+create or replace function remove_push_sub(p_endpoint text) returns void language sql security definer set search_path = public, extensions as
+$$ delete from push_subs where endpoint = p_endpoint and member_id = current_member_id() $$;
+
+-- 알림이 생기면 폰 알림 보내는 서버 함수(Edge Function 'push')를 부른다. pg_net 이 없거나 실패해도 알림 저장은 그대로.
+-- 함수는 알림 번호만 받고, 아직 안 보낸 최근 알림일 때만 보낸다(누가 주소를 알아도 가짜 알림을 만들 수 없다).
+do $pgnet$ begin create extension if not exists pg_net; exception when others then null; end $pgnet$;
+create or replace function _push_out() returns trigger language plpgsql security definer set search_path = public, extensions as $$
+begin
+  begin
+    perform net.http_post(url := 'https://hfcgisjdnrmjkskgdesr.supabase.co/functions/v1/push',
+                          body := jsonb_build_object('id', new.id), headers := '{"Content-Type": "application/json"}'::jsonb);
+  exception when others then null;
+  end;
+  return new;
+end $$;
+drop trigger if exists notifications_push on notifications;
+create trigger notifications_push after insert on notifications for each row execute function _push_out();
+
 -- 서버 설정 버전 (앱의 js/version.js SCHEMA_VERSION 과 같아야 한다). 낮으면 앱이 사범님께 이 파일을 다시 실행하라고 알려 준다.
-create or replace function schema_version() returns int language sql immutable as $$ select 22 $$;
+create or replace function schema_version() returns int language sql immutable as $$ select 23 $$;
 
 revoke all on all functions in schema public from public, anon;
 grant execute on all functions in schema public to authenticated;

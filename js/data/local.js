@@ -18,11 +18,14 @@ const SESSION_KEY = 'horim:session';
 const LOCK_FAILS = 5;
 const LOCK_MS = 10 * 60e3;
 
+const NOTIF_GROUP = { cheer: 'cheer', pcheer: 'cheer', comment: 'talk', guest: 'talk', invite: 'invite', partner: 'partner' };
+const NOTIF_GROUPS = ['cheer', 'talk', 'invite', 'partner'];
 const fresh = () => ({
   settings: { joinCode: '0000' },
   members: [], challenges: [], parts: [], entries: [],
   posts: [], photos: {}, cheers: [], comments: [], reports: [], notices: [], notifs: [],
   pcheers: [], guestbook: [],   // 프로필 응원(하루 한 번) · 한 줄 남기기
+  notifPrefs: {},   // 회원 → 끈 알림 종류(cheer · talk · invite · partner)
   loginFails: {},   // 닉네임(소문자) → { failed, lockedUntil }. 없는 닉네임도 똑같이 센다.
 });
 
@@ -44,6 +47,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
   const needCoach = db => { const me = needApproved(db); if (me.role !== 'coach') fail('사범님만 할 수 있어요'); return me; };
   const notify = (db, memberId, kind, refId, fromId) => {
     if (memberId === fromId) return;
+    if ((db.notifPrefs?.[memberId] || []).includes(NOTIF_GROUP[kind] || kind)) return;   // 끈 종류는 만들지 않는다
     db.notifs.push({ id: uid(), memberId, kind, refId, fromId, read: false, createdAt: iso() });
   };
   const checkPin = pin => { if (!/^\d{4}$/.test(String(pin))) fail('PIN은 숫자 4자리예요'); };
@@ -93,6 +97,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
     db.pcheers = (db.pcheers || []).filter(c => c.memberId !== memberId && c.fromId !== memberId);
     for (const g of (db.guestbook || []).filter(x => x.memberId === memberId || x.ownerId === memberId)) if (g.photo) delete db.photos[g.photo];
     db.guestbook = (db.guestbook || []).filter(x => x.memberId !== memberId && x.ownerId !== memberId);
+    if (db.notifPrefs) delete db.notifPrefs[memberId];
     db.members = db.members.filter(m => m.id !== memberId);
   };
   const dayDone = (db, part, ch, date) => {
@@ -271,6 +276,16 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         }
         const e = { id: uid(), participationId: part.id, memberId: me.id, date, amount: n, memo: String(memo).slice(0, 80), late: isLate(date, now()), createdAt: iso() };
         db.entries.push(e);
+        // 함께 하는 친구들에게 알림(10명 이하 챌린지만 · 친구마다 하루 한 번)
+        const crew = db.parts.filter(p => p.challengeId === ch.id && p.status !== 'declined');
+        if (crew.length <= 10) {
+          const today = todayKST(now());
+          for (const q of crew) {
+            if (q.status !== 'active' || q.memberId === me.id) continue;
+            const told = db.notifs.some(n => n.memberId === q.memberId && n.kind === 'partner' && n.refId === ch.id && n.fromId === me.id && todayKST(new Date(n.createdAt)) === today);
+            if (!told) notify(db, q.memberId, 'partner', ch.id, me.id);
+          }
+        }
         const unitOf = ch.mode === 'daily' ? null : ch.unit;
         db.posts.push({ id: uid(), memberId: me.id, text: e.memo, photos: [], challengeTag: null, hidden: false, createdAt: e.createdAt, workDate: date, entryId: e.id,
           workout: { kind: 'challenge', label: String(ch.title || ch.exercise || '').slice(0, 60), amount: n, unit: unitOf || ch.unit, daily: ch.mode === 'daily' } });
@@ -592,6 +607,23 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         save(db);
       },
     },
+
+    // 알림 켜기/끄기(종류별). 데모에선 폰 알림(푸시)은 못 쓴다.
+    notifPrefs: {
+      async get() { const db = load(); const me = needMe(db); return [...(db.notifPrefs?.[me.id] || [])]; },
+      async set(group, on) {
+        if (!NOTIF_GROUPS.includes(group)) fail('알림 종류가 올바르지 않아요');
+        const db = load();
+        const me = needApproved(db);
+        db.notifPrefs ||= {};
+        const off = new Set(db.notifPrefs[me.id] || []);
+        if (on) off.delete(group); else off.add(group);
+        db.notifPrefs[me.id] = [...off];
+        save(db);
+        return [...off];
+      },
+    },
+    push: { supported: false, async save() { fail('데모 모드에서는 폰 알림을 쓸 수 없어요'); }, async remove() {} },
 
     notifs: {
       async list() {

@@ -237,3 +237,18 @@ test('profile before the server update: the profile still opens, cheer/write say
   assert.deepEqual(p.guest, []);
   await assert.rejects(api.profiles.cheer('m2'), err => /서버 업데이트/.test(err.message) && !/schema cache/.test(err.message));
 });
+
+test('notification switches and phone push go through the server', async () => {
+  const c = fakeClient({ members: MEM }, { get_notif_prefs: () => ['partner'], set_notif_pref: a => (a.p_on ? [] : [a.p_group]) });
+  const api = await createSupa({ client: c });
+  assert.deepEqual(await api.notifPrefs.get(), ['partner']);
+  assert.deepEqual(await api.notifPrefs.set('cheer', false), ['cheer']);
+  assert.equal(api.push.supported, true);
+  await api.push.save({ endpoint: 'https://fcm.googleapis.com/x', keys: { p256dh: 'P', auth: 'A' } });
+  await api.push.remove('https://fcm.googleapis.com/x');
+  const calls = c.calls.filter(x => x.rpc).map(x => [x.rpc, x.args]);
+  assert.deepEqual(calls.slice(-4), [
+    ['get_notif_prefs', {}], ['set_notif_pref', { p_group: 'cheer', p_on: false }],
+    ['save_push_sub', { p_endpoint: 'https://fcm.googleapis.com/x', p_p256dh: 'P', p_auth: 'A' }], ['remove_push_sub', { p_endpoint: 'https://fcm.googleapis.com/x' }],
+  ]);
+});

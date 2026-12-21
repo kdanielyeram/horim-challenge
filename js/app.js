@@ -2,10 +2,11 @@
 import { api } from './data/api.js';
 import { router } from './ui/router.js';
 import { registerOnboarding, rootFor } from './screens/onboarding.js';
-import { refreshMe } from './state.js';
+import { refreshMe, state } from './state.js';
 import { registerScreens } from './screens/index.js';
 import { changed } from './screens/shared.js';
 import { draft } from './ui/draft.js';
+import { refreshPush } from './ui/push.js';
 import { showOffline } from './ui/offline.js';
 import { syncBarColor, watchBarColor } from './ui/theme.js';
 import { setupPullToRefresh } from './ui/pull.js';
@@ -57,7 +58,16 @@ if (!offline) {
 } else await held;
 if (offline) showOffline(); else router.start(rootFor(me));
 // 쓰던 팝업이 열린 채 앱이 꺼졌으면(홈 버튼 뒤 정리됨 등) 그 팝업을 다시 열어 이어 쓰게 한다
-if (!offline && me?.status === 'approved') setTimeout(() => draft.resume(), splash ? 300 : 450);
+// 폰 알림을 눌러 열었으면 알림 목록으로. 앱이 이미 열려 있을 땐 서비스 워커가 메시지로 알려 준다.
+const openNotifs = () => { if (state.me?.status === 'approved') router.go('notifs'); };
+const opened = new URLSearchParams(location.search).get('open') === 'notifs';
+if (opened) history.replaceState(history.state, '', location.pathname);
+navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.horim === 'open' && e.data.to === 'notifs') openNotifs(); });
+if (!offline && me?.status === 'approved') {
+  if (opened) setTimeout(openNotifs, splash ? 300 : 450);
+  else setTimeout(() => draft.resume(), splash ? 300 : 450);
+  refreshPush();   // 알림을 켜 둔 폰이면 주소를 다시 맡긴다
+}
 api.onRemoteChange?.(() => { if (document.visibilityState === 'visible') changed(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') changed(); });
 if (splash) {
