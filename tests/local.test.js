@@ -581,3 +581,26 @@ test('demo: a record with several exercises keeps each line in the order picked'
   assert.deepEqual([p.workout.unit, p.workout.amount], ['reps', 48]);
   await assert.rejects(api.workouts.log({ kind: 'fitness', amount: 1, parts: [{ name: '딥스', unit: 'reps', amount: 0 }] }), /딥스: 몇 회/);
 });
+
+test('total challenge: what everyone who accepted adds counts toward one shared goal', async () => {
+  const { api, kid } = await setup();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  await api.challenges.create({ title: '푸시업 300', category: 'body', exercise: '푸시업', unit: 'reps', mode: 'total', target: 300, days: 7, endDate: '2099-01-01' }, { inviteIds: [kid.id], startOption: 'today' });
+  const [mine] = await api.challenges.myParticipations();
+  await api.entries.add({ partId: mine.part.id, date: mine.part.startDate, amount: 120 });
+  await api.auth.logout();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  let [k] = await api.challenges.myParticipations();
+  assert.equal(k.teamEntries.length, 1);   // 수락 전에도 상대 기록이 보이지만(합산 대상)
+  await api.challenges.respond(k.part.id, true, 'today');
+  [k] = await api.challenges.myParticipations();
+  await api.entries.add({ partId: k.part.id, date: k.part.startDate, amount: 200 });
+  [k] = await api.challenges.myParticipations();
+  const sum = k.teamEntries.reduce((t, e) => t + e.amount, 0);
+  assert.equal(sum, 320);   // 120 + 200 → 목표 300 달성
+  assert.equal(k.entries.reduce((t, e) => t + e.amount, 0), 200);   // 내 몫은 따로
+  await api.auth.logout();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  const [c] = await api.challenges.myParticipations();
+  assert.equal(c.teamEntries.reduce((t, e) => t + e.amount, 0), 320);
+});

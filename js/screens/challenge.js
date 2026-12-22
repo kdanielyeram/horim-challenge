@@ -9,7 +9,7 @@ import { CATALOG, CLASSES, SIDES, describe, goalText, validateChallenge, categor
 import { createMyExercises, MY_UNITS } from '../core/myex.js';
 import { completedDates, progressOf } from '../core/scoring.js';
 import { state, isCoach } from '../state.js';
-import { bus, changed, isFinished, lastDay, progressHTML, catIcon, openInvite, openRecord, segControl, dayAmount } from './shared.js';
+import { bus, changed, isFinished, lastDay, progressHTML, catIcon, openInvite, openRecord, segControl, dayAmount, teamProgress } from './shared.js';
 
 export function registerChallenge() {
   router.register('challenge', {
@@ -38,7 +38,7 @@ export function registerChallenge() {
         }
         list.innerHTML = rows.map(x => {
           const notStarted = x.part.startDate && x.part.startDate > t;
-          const pct = progressOf(x.ch, x.entries).ratio;
+          const pct = teamProgress(x).ratio;
           return `<button class="card ch-card press" data-part="${x.part.id}">
             <div class="top"><span class="small muted">${catIcon(x.ch)} ${esc(categoryOf(x.ch.category)?.label || '')} · ${x.ch.mode === 'daily' ? '매일형' : '누적형'}</span>
               ${tab === 'invited' ? '<span class="tag red">수락 대기</span>' : notStarted ? '<span class="tag navy">내일부터</span>' : tab === 'done' ? `<span class="tag ${pct >= 1 ? 'navy' : ''}">${pct >= 1 ? '완주 🏅' : '기간 끝'}</span>` : ''}</div>
@@ -320,7 +320,11 @@ export function registerChallenge() {
           <div class="card" style="margin-top:12px">${progressHTML(x)}</div>
           <div class="section-title"><h2>${x.ch.mode === 'daily' ? '날짜별 체크' : '기록한 날'}</h2></div>
           <div class="card flat"><div class="cal-grid" style="grid-template-columns:repeat(7,1fr)">${days.map(d => `<div class="cal-day ${done.has(d) ? 'mine-full' : ''} ${d === t ? 'today' : ''} ${d > t ? 'future' : ''}" title="${d}"><span class="n">${Number(d.slice(8))}</span>${x.ch.mode === 'total' && dayAmount(x.entries, d) ? `<span class="tiny" style="color:inherit">${dayAmount(x.entries, d)}</span>` : ''}</div>`).join('')}</div></div>
-          ${others.length ? `<div class="section-title"><h2>함께하는 사람</h2></div><div class="card flat" style="padding:4px 14px">${others.map(p => {
+          ${others.length && x.ch.mode === 'total' ? `<div class="section-title"><h2>함께 채운 양</h2><span class="small muted">모두 합쳐서 목표를 채워요</span></div><div class="card flat" style="padding:4px 14px">${[{ memberId: state.me.id, me: true, es: x.entries }, ...others.filter(p => p.status === 'active').map(p => ({ memberId: p.memberId, es: (x.teamEntries || []).filter(e => e.participationId === p.id) }))].map(o => {
+            const m = o.me ? state.me : r.members.find(mm => mm.id === o.memberId);
+            const amt = o.es.reduce((t, e) => t + Number(e.amount || 0), 0);
+            return m ? `<div class="rank-row">${profileLink(m, avatar(m.nickname, 30, m.avatarUrl))}<span class="grow">${profileLink(m, esc(m.nickname))}${o.me ? ' <span class="tiny faint">나</span>' : ''}</span><div style="width:80px" class="progress red"><i style="width:${Math.min(1, amt / x.ch.target) * 100}%"></i></div><span class="small" style="min-width:56px;text-align:right;font-weight:700">${fmtAmount(x.ch.unit, amt)}</span></div>` : '';
+          }).join('')}</div>` : others.length ? `<div class="section-title"><h2>함께하는 사람</h2></div><div class="card flat" style="padding:4px 14px">${others.map(p => {
             const m = r.members.find(mm => mm.id === p.memberId);
             const pr = progressOf(x.ch, r.entries.filter(e => e.participationId === p.id));
             return m ? `<div class="rank-row">${profileLink(m, avatar(m.nickname, 30))}<span class="grow">${profileLink(m, esc(m.nickname))}</span><div style="width:90px" class="progress"><i style="width:${pr.ratio * 100}%"></i></div><span class="small" style="width:40px;text-align:right">${Math.round(pr.ratio * 100)}%</span></div>` : '';

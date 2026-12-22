@@ -8,7 +8,7 @@ import { todayKST, labelOf, weekRange, monthRange, addDays, daysBetween } from '
 import { NOTICE_KINDS, goalText, fmtAmount } from '../core/catalog.js';
 import { leaderboard, streakOf, activeDatesByMember, seedFor, progressOf } from '../core/scoring.js';
 import { state, isCoach } from '../state.js';
-import { bus, changed, catIcon, progressHTML, lastDay } from './shared.js';
+import { bus, changed, catIcon, progressHTML, lastDay, teamProgress } from './shared.js';
 import { draft } from '../ui/draft.js';
 
 // ── 읽은 공지 (이 폰에만 기억, 서버에 보내지 않음)
@@ -169,9 +169,9 @@ export function registerBoard() {
         const monthPts = leaderboard(r.members, r.challenges, r.parts, r.entries, { ...monthRange(t), seeds: r.seeds }).find(x => x.memberId === me.id)?.points || 0;
 
         const active = mine.filter(x => x.part.status === 'active');
-        const success = active.filter(x => progressOf(x.ch, x.entries).ratio >= 1);
+        const success = active.filter(x => teamProgress(x).ratio >= 1);
         const mates = new Set(success.flatMap(x => (x.others || []).map(o => o.id)).filter(id => id !== me.id));
-        const running = active.filter(x => x.part.startDate && t <= lastDay(x.part, x.ch) && progressOf(x.ch, x.entries).ratio < 1);
+        const running = active.filter(x => x.part.startDate && t <= lastDay(x.part, x.ch) && teamProgress(x).ratio < 1);
         const recent = mine.flatMap(x => x.entries.map(e => ({ e, ch: x.ch })))
           .sort((a, b) => (a.e.createdAt < b.e.createdAt ? 1 : -1)).slice(0, 5);
         const read = readSet();

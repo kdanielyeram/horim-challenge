@@ -228,11 +228,15 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         const me = needMe(db);
         return db.parts.filter(p => p.memberId === me.id).map(part => {
           const ch = db.challenges.find(c => c.id === part.challengeId);
+          if (!ch) return { ch: null };
           const inviter = pub(db.members.find(m => m.id === part.invitedBy));
           const entries = db.entries.filter(e => e.participationId === part.id);
           const others = db.parts.filter(p => p.challengeId === ch.id && p.memberId !== me.id && p.status !== 'declined')
             .map(p => pub(db.members.find(m => m.id === p.memberId))).filter(Boolean);
-          return { part, ch, inviter, entries, others };
+          // 누적형: 함께 하는(수락한) 사람들의 기록을 합쳐서 목표를 채운다
+          const team = new Set(db.parts.filter(p => p.challengeId === ch.id && p.memberId !== me.id && p.status === 'active').map(p => p.id));
+          const teamEntries = ch.mode === 'total' ? [...entries, ...db.entries.filter(e => team.has(e.participationId))] : null;
+          return { part, ch, inviter, entries, others, teamEntries };
         }).filter(x => x.ch);
       },
       async respond(partId, accept, startOption = 'today') {

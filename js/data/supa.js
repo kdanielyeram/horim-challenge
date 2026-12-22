@@ -237,17 +237,24 @@ export async function createSupa({ url, key, client } = {}) {
       async myParticipations() {
         const mid = await myId();
         const [mineRows, ents, members] = await Promise.all([
-          allRows(() => sb.from('participations').select('*, challenges(*, participations(member_id, status))').eq('member_id', mid).order('created_at')),
+          allRows(() => sb.from('participations').select('*, challenges(*, participations(id, member_id, status))').eq('member_id', mid).order('created_at')),
           allRows(() => sb.from('entries').select('*').eq('member_id', mid).order('date')),
           memberMap(),
         ]);
+        // 누적형은 함께 하는 사람들의 기록을 합쳐서 목표를 채운다 → 같은 챌린지에 참여한(수락한) 사람들의 기록도 읽는다
+        const teamIds = mineRows.filter(r => r.challenges?.mode === 'total')
+          .flatMap(r => (r.challenges.participations || []).filter(o => o.member_id !== mid && o.status === 'active').map(o => o.id));
+        const teamRows = teamIds.length ? await allRows(() => sb.from('entries').select('*').in('participation_id', teamIds).order('date')).catch(() => []) : [];
         return mineRows.filter(r => r.challenges).map(r => {
           const p = part(r);
+          const mineEs = ents.filter(e => e.participation_id === p.id).map(entry);
+          const ids = new Set((r.challenges.participations || []).filter(o => o.member_id !== mid && o.status === 'active').map(o => o.id));
           return {
             part: p,
             ch: chal(r.challenges),
             inviter: members.get(p.invitedBy) || null,
-            entries: ents.filter(e => e.participation_id === p.id).map(entry),
+            entries: mineEs,
+            teamEntries: r.challenges.mode === 'total' ? [...mineEs, ...teamRows.filter(e => ids.has(e.participation_id)).map(entry)] : null,
             others: (r.challenges.participations || []).filter(o => o.member_id !== mid && o.status !== 'declined').map(o => members.get(o.member_id)).filter(Boolean),
           };
         });

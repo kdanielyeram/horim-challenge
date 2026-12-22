@@ -34,10 +34,13 @@ export function isActiveOn(part, ch, date) {
   return date >= part.startDate && date <= lastDay(part, ch);
 }
 
+// 진행률: 누적형은 함께 하는 사람들 기록을 합친 값(teamEntries), 매일형은 내 기록
+export const teamProgress = x => progressOf(x.ch, x.ch.mode === 'total' && x.teamEntries ? x.teamEntries : x.entries);
+
 export function isFinished(x, today = todayKST()) {
   const { part, ch, entries } = x;
   if (part.status !== 'active') return false;
-  if (ch.mode === 'total' && progressOf(ch, entries).ratio >= 1) return true;
+  if (ch.mode === 'total' && teamProgress(x).ratio >= 1) return true;
   if (ch.mode === 'daily' && completedDates(ch, entries).length >= ch.days) return true;
   return today > lastDay(part, ch);
 }
@@ -49,17 +52,20 @@ export function dayAmount(entries, date) {
 export function doneOn(x, date) {
   const { ch, entries } = x;
   if (ch.mode === 'daily') return isDayComplete(ch, dayAmount(entries, date));
-  return progressOf(ch, entries).ratio >= 1 || dayAmount(entries, date) > 0;
+  return teamProgress(x).ratio >= 1 || dayAmount(entries, date) > 0;
 }
 
 export function catIcon(ch) { return categoryOf(ch.category)?.icon || '🔥'; }
 
 export function progressHTML(x) {
   const { ch, entries } = x;
-  const p = progressOf(ch, entries);
-  const label = ch.mode === 'daily' ? `${p.done} / ${p.goal}일` : `${fmtAmount(ch.unit, p.done)} / ${fmtAmount(ch.unit, p.goal)}`;
+  const p = teamProgress(x);
+  const team = ch.mode === 'total' && x.teamEntries && x.teamEntries.length !== entries.length;
+  const mine = team ? entries.reduce((t, e) => t + Number(e.amount || 0), 0) : 0;
+  const label = ch.mode === 'daily' ? `${p.done} / ${p.goal}일` : `${team ? '함께 ' : ''}${fmtAmount(ch.unit, p.done)} / ${fmtAmount(ch.unit, p.goal)}`;
   return `<div class="row between small"><span class="muted">${label}</span><b>${Math.round(p.ratio * 100)}%</b></div>
-    <div class="progress ${ch.mode === 'total' ? 'red' : ''}"><i style="width:${p.ratio * 100}%"></i></div>`;
+    <div class="progress ${ch.mode === 'total' ? 'red' : ''}"><i style="width:${p.ratio * 100}%"></i></div>
+    ${team ? `<p class="tiny faint" style="margin-top:4px">내가 채운 양 ${fmtAmount(ch.unit, mine)}</p>` : ''}`;
 }
 
 // ── 기록하기 팝업: 운동 기록(종류·시간/거리·강도·사진·메모) 또는 챌린지 완료. 저장하면 커뮤니티에 저절로 올라간다.
