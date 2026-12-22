@@ -9,7 +9,7 @@ async function dataUrl(blob) {
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return `data:image/jpeg;base64,${btoa(bin)}`;
 }
-import { GRADES, divisionOf, beltsFor, NOTICE_KINDS, feedMatch, workoutKind, WORKOUT_MAX , REC_UNITS, normParts, partsTotal } from '../core/catalog.js';
+import { GRADES, divisionOf, beltsFor, NOTICE_KINDS, feedMatch, workoutKind, WORKOUT_MAX , REC_UNITS, normParts, partsTotal, challengeShare } from '../core/catalog.js';
 import { isDayComplete, activeDatesByMember, streakOf } from '../core/scoring.js';
 import { dailyAmount, MAX_ENTRY } from '../core/catalog.js';
 
@@ -103,6 +103,40 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
   const dayDone = (db, part, ch, date) => {
     const sum = db.entries.filter(e => e.participationId === part.id && e.date === date).reduce((s, e) => s + Number(e.amount), 0);
     return ch.mode === 'daily' && isDayComplete(ch, sum);
+  };
+
+  // 함께 하는 친구들에게 알림(10명 이하 챌린지만 · 친구마다 하루 한 번)
+  const tellPartners = (db, ch, me) => {
+    const crew = db.parts.filter(p => p.challengeId === ch.id && p.status !== 'declined');
+    if (crew.length > 10) return;
+    const today = todayKST(now());
+    for (const q of crew) {
+      if (q.status !== 'active' || q.memberId === me.id) continue;
+      const told = db.notifs.some(n => n.memberId === q.memberId && n.kind === 'partner' && n.refId === ch.id && n.fromId === me.id && todayKST(new Date(n.createdAt)) === today);
+      if (!told) notify(db, q.memberId, 'partner', ch.id, me.id);
+    }
+  };
+  // 일반 운동 기록을 그날 진행 중인 내 챌린지에도 넣는다(같은 종목 · 맞는 세는 방식). 피드 글은 따로 만들지 않는다.
+  // 누적형은 그 몫만큼, 매일형은 그날 일반 기록을 합쳐 하루 목표를 채웠을 때 완료로.
+  const addToChallenges = (db, me, post) => {
+    const parts = post.workout.parts;
+    if (!parts?.length) return [];
+    const d = post.workDate, out = [];
+    for (const part of db.parts.filter(p => p.memberId === me.id && p.status === 'active' && p.startDate && p.startDate <= d)) {
+      const ch = db.challenges.find(c => c.id === part.challengeId);
+      if (!ch || d > addDays(part.startDate, ch.days - 1) || !(challengeShare(ch, parts) > 0)) continue;
+      let n;
+      if (ch.mode === 'daily') {
+        if (dayDone(db, part, ch, d)) continue;
+        const todays = db.posts.filter(p => p.memberId === me.id && p.workDate === d && p.workout?.parts).reduce((t, p) => t + challengeShare(ch, p.workout.parts), 0);
+        if (todays < dailyAmount(ch)) continue;
+        n = dailyAmount(ch);
+      } else n = Math.min(challengeShare(ch, parts), MAX_ENTRY[ch.unit] ?? 1);
+      db.entries.push({ id: uid(), participationId: part.id, memberId: me.id, date: d, amount: n, memo: post.text.slice(0, 80), late: isLate(d, now()), createdAt: iso(), postId: post.id });
+      tellPartners(db, ch, me);
+      out.push({ title: String(ch.title || ch.exercise || '').slice(0, 60), amount: n, unit: ch.unit, daily: ch.mode === 'daily' });
+    }
+    return out;
   };
 
   const api = {
@@ -280,16 +314,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         }
         const e = { id: uid(), participationId: part.id, memberId: me.id, date, amount: n, memo: String(memo).slice(0, 80), late: isLate(date, now()), createdAt: iso() };
         db.entries.push(e);
-        // 함께 하는 친구들에게 알림(10명 이하 챌린지만 · 친구마다 하루 한 번)
-        const crew = db.parts.filter(p => p.challengeId === ch.id && p.status !== 'declined');
-        if (crew.length <= 10) {
-          const today = todayKST(now());
-          for (const q of crew) {
-            if (q.status !== 'active' || q.memberId === me.id) continue;
-            const told = db.notifs.some(n => n.memberId === q.memberId && n.kind === 'partner' && n.refId === ch.id && n.fromId === me.id && todayKST(new Date(n.createdAt)) === today);
-            if (!told) notify(db, q.memberId, 'partner', ch.id, me.id);
-          }
-        }
+        tellPartners(db, ch, me);
         const unitOf = ch.mode === 'daily' ? null : ch.unit;
         db.posts.push({ id: uid(), memberId: me.id, text: e.memo, photos: [], challengeTag: null, hidden: false, createdAt: e.createdAt, workDate: date, entryId: e.id,
           workout: { kind: 'challenge', label: String(ch.title || ch.exercise || '').slice(0, 60), amount: n, unit: unitOf || ch.unit, daily: ch.mode === 'daily' } });
@@ -362,6 +387,8 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         if (ps.length) p.workout.parts = ps;
         if (its.length) p.workout.items = its;
         db.posts.push(p);
+        const counted = addToChallenges(db, me, p);
+        if (counted.length) p.workout.counted = counted;
         save(db);
         return postView(db, p, me);
       },
@@ -513,6 +540,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         if (p.memberId !== me.id && me.role !== 'coach') fail('본인 글만 지울 수 있어요');
         p.photos.forEach(path => delete db.photos[path]);
         db.posts = db.posts.filter(x => x.id !== postId);
+        db.entries = db.entries.filter(e => e.postId !== postId);   // 일반 기록에서 챌린지에 넣은 몫도 같이 뺀다
         db.cheers = db.cheers.filter(c => c.postId !== postId);
         db.comments = db.comments.filter(c => c.postId !== postId);
         save(db);

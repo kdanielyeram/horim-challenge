@@ -604,3 +604,27 @@ test('total challenge: what everyone who accepted adds counts toward one shared 
   const [c] = await api.challenges.myParticipations();
   assert.equal(c.teamEntries.reduce((t, e) => t + e.amount, 0), 320);
 });
+
+test('a regular workout record also adds to my running challenge of the same exercise (and leaves with the post)', async () => {
+  const { api } = await setup();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  await api.challenges.create({ title: '푸시업 300', category: 'body', exercise: '푸시업', unit: 'reps', mode: 'total', target: 300, days: 7, endDate: '2099-01-01' }, { startOption: 'today' });
+  await api.challenges.create({ ...daily, title: '매일 플랭크', exercise: '플랭크', unit: 'sec', perSet: undefined, sets: undefined, target: 120 }, { startOption: 'today' });
+  const p = await api.workouts.log({ kind: 'fitness', amount: 1, parts: [{ name: '푸시업', unit: 'reps', amount: 20, sets: 3 }, { name: '플랭크', unit: 'sec', amount: 60 }] });
+  assert.deepEqual(p.workout.counted.map(c => [c.title, c.amount]), [['푸시업 300', 60]]);   // 플랭크 60초는 하루 목표(120초)에 못 미침
+  let mine = await api.challenges.myParticipations();
+  const push = mine.find(x => x.ch.exercise === '푸시업'), plank = mine.find(x => x.ch.exercise === '플랭크');
+  assert.equal(push.entries.reduce((t, e) => t + e.amount, 0), 60);
+  assert.equal(plank.entries.length, 0);
+  const q = await api.workouts.log({ kind: 'fitness', amount: 1, parts: [{ name: '플랭크', unit: 'sec', amount: 60 }] });   // 같은 날 합쳐서 120초 → 오늘 완료
+  assert.deepEqual(q.workout.counted.map(c => c.title), ['매일 플랭크']);
+  const again = await api.workouts.log({ kind: 'fitness', amount: 1, parts: [{ name: '플랭크', unit: 'sec', amount: 200 }] });
+  assert.equal(again.workout.counted, undefined);   // 이미 완료한 날은 또 안 넣는다
+  mine = await api.challenges.myParticipations();
+  assert.equal(mine.find(x => x.ch.exercise === '플랭크').entries.length, 1);
+  const feed = await api.posts.list?.({}).catch(() => null);
+  assert.ok(!feed || !feed.some?.(x => x.workout?.kind === 'challenge'), '일반 기록은 챌린지 글을 따로 만들지 않는다');
+  await api.posts.remove(p.id);   // 기록을 지우면 챌린지에 넣은 몫도 빠진다
+  mine = await api.challenges.myParticipations();
+  assert.equal(mine.find(x => x.ch.exercise === '푸시업').entries.length, 0);
+});

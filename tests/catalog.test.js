@@ -184,3 +184,18 @@ test('per-exercise lines: fields by method, Korean errors naming the exercise, a
   assert.throws(() => normParts([{ name: '벤치프레스', unit: 'kg', amount: 5 }]), /벤치프레스: 무게/);
   assert.throws(() => normParts(Array.from({ length: 6 }, (_, i) => ({ name: `a${i}`, unit: 'reps', amount: 1 }))), /5개까지/);
 });
+
+test('a regular record counts toward a challenge only for the same exercise in a matching unit', async () => {
+  const { challengeShare } = await import('../js/core/catalog.js');
+  const ps = [{ name: '푸시업', unit: 'reps', amount: 20, sets: 3 }, { name: '푸시업', unit: 'reps', amount: 15, sets: 1 }, { name: '플랭크', unit: 'sec', amount: 60, sets: 2 }, { name: '벤치프레스', unit: 'kg', amount: 10, sets: 3, weight: 60 }];
+  assert.equal(challengeShare({ exercise: '푸시업', unit: 'reps' }, ps), 75);       // 20×3 + 15
+  assert.equal(challengeShare({ exercise: '플랭크', unit: 'sec' }, ps), 120);       // 60초 × 2세트
+  assert.equal(challengeShare({ exercise: '플랭크', unit: 'reps' }, ps), 0);        // 세는 방식이 다르면 안 더한다
+  assert.equal(challengeShare({ exercise: '스쿼트', unit: 'reps' }, ps), 0);        // 다른 종목
+  assert.equal(challengeShare({ exercise: '벤치프레스', unit: 'kg', weight: 60 }, ps), 30);
+  assert.equal(challengeShare({ exercise: '벤치프레스', unit: 'kg', weight: 80 }, ps), 0);   // 정한 무게보다 가벼우면 안 친다
+  assert.equal(challengeShare({ exercise: '벤치프레스', unit: 'reps' }, ps), 30);
+  assert.equal(challengeShare({ exercise: '플랭크', unit: 'done' }, ps), 1);
+  assert.equal(challengeShare({ exercise: '러닝', unit: 'km' }, [{ name: '러닝', unit: 'km', amount: 3.25 }]), 3.3);
+  assert.equal(challengeShare({ exercise: '푸시업', unit: 'reps' }, null), 0);
+});

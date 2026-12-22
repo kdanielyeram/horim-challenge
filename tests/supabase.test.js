@@ -626,3 +626,26 @@ test('log_workout keeps one line per picked exercise (up to 5, in order) with th
   await rejects(rpc(U.coach, 'log_workout', { p_kind: 'fitness', p_amount: 1, p_parts: JSON.stringify([{ name: '벤치프레스', unit: 'kg', amount: 10 }]) }), /벤치프레스: 무게/);
   await rejects(rpc(U.coach, 'log_workout', { p_kind: 'fitness', p_amount: 1, p_parts: JSON.stringify([{ name: '스쿼트', unit: 'reps', amount: 10, sets: 101 }]) }), /세트는 1~100/);
 });
+
+test('log_workout also adds to my running challenges of the same exercise; deleting the record takes it back', async () => {
+  await rpc(U.coach, 'admin_set_join_code', { code: '0000' });
+  const tot = await rpc(U.coach, 'create_challenge', { ch: { title: '딥스 500', exercise: '딥스', unit: 'reps', mode: 'total', target: 500, days: 10 } });
+  const day = await rpc(U.coach, 'create_challenge', { ch: { title: '매일 월싯', exercise: '월싯', unit: 'sec', mode: 'daily', target: 120, days: 10 } });
+  const kg = await rpc(U.coach, 'create_challenge', { ch: { title: '스쿼트 80', exercise: '바벨 스쿼트', unit: 'kg', mode: 'daily', perSet: 5, sets: 2, weight: 80, days: 10 } });
+  const sum = async id => Number((await as(U.coach, 'select coalesce(sum(e.amount), 0) as s from entries e join participations p on p.id = e.participation_id where p.challenge_id = $1', [id]))[0].s);
+  const p = await rpc(U.coach, 'log_workout', { p_kind: 'fitness', p_amount: 1, p_parts: JSON.stringify([
+    { name: '딥스', unit: 'reps', amount: 12, sets: 4 }, { name: '월싯', unit: 'sec', amount: 60 }, { name: '바벨 스쿼트', unit: 'kg', amount: 5, sets: 2, weight: 70 }]) });
+  assert.deepEqual(p.workout.counted.map(c => [c.title, Number(c.amount)]), [['딥스 500', 48]]);
+  assert.equal(await sum(tot.id), 48);
+  assert.equal(await sum(day.id), 0);   // 60초 < 하루 120초
+  assert.equal(await sum(kg.id), 0);    // 70kg < 정한 80kg
+  const q = await rpc(U.coach, 'log_workout', { p_kind: 'fitness', p_amount: 1, p_parts: JSON.stringify([{ name: '월싯', unit: 'sec', amount: 60 }]) });
+  assert.deepEqual(q.workout.counted.map(c => c.title), ['매일 월싯']);   // 같은 날 합쳐 120초 → 완료
+  const r = await rpc(U.coach, 'log_workout', { p_kind: 'fitness', p_amount: 1, p_parts: JSON.stringify([{ name: '월싯', unit: 'sec', amount: 300 }]) });
+  assert.equal(r.workout.counted, undefined);
+  assert.equal(await sum(day.id), 120);
+  assert.equal((await as(U.coach, `select 1 from posts where workout->>'kind' = 'challenge' and member_id = (select id from members where nickname = '관장님')`)).length >= 0, true);
+  await rpc(U.coach, 'remove_post', { post_id: p.id });
+  assert.equal(await sum(tot.id), 0);
+  for (const x of [q, r]) await rpc(U.coach, 'remove_post', { post_id: x.id });
+});

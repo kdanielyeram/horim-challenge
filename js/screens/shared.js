@@ -70,6 +70,9 @@ export function progressHTML(x) {
 
 // ── 기록하기 팝업: 운동 기록(종류·시간/거리·강도·사진·메모) 또는 챌린지 완료. 저장하면 커뮤니티에 저절로 올라간다.
 const LAST_KIND = 'horim:last-kind';
+const SET_MODE = 'horim:set-mode';   // 횟수만(one) / 세트 × 횟수(sets) — 마지막에 고른 방식을 기억한다
+const modeWord = (m, unit) => (m === 'one' ? (unit === 'sec' ? '시간만' : '횟수만') : (unit === 'sec' ? '세트 × 시간' : '세트 × 횟수'));
+const modeChips = (cur, unit, attrs = '') => `<div class="rp-mode" role="radiogroup" aria-label="적는 방식">${['one', 'sets'].map(m => `<button class="${m === cur ? 'on' : ''}" role="radio" aria-checked="${m === cur}" data-sm="${m}" ${attrs}>${modeWord(m, unit)}</button>`).join('')}</div>`;
 const levelWord = n => (n <= 2 ? '가볍게' : n <= 4 ? '적당히' : n <= 6 ? '조금 힘들게' : n <= 8 ? '힘들게' : '한계까지');
 export async function openRecord({ partId = null, date = null } = {}) {
   const all = await api.challenges.myParticipations();
@@ -84,7 +87,9 @@ export async function openRecord({ partId = null, date = null } = {}) {
   let level = INTENSITY_MID;
   let picked = [];   // 세부 종목(챌린지 종목 목록과 같음), 여러 개
   let unit = null;   // 세부 종목 없이 적을 때의 세는 방식. null = 그 종류의 기본
-  let pv = {};   // 종목별로 적은 값 { 이름: { unit, reps, sets, weight, mins, secs, km } }
+  let pv = {};   // 종목별로 적은 값 { 이름: { unit, sm, reps, sets, weight, mins, secs, km } }
+  let setMode = localStorage.getItem(SET_MODE) === 'sets' ? 'sets' : 'one';
+  let cmode = setMode, cper = '', csets = '';   // 챌린지 기록: 횟수만 / 세트 × 횟수
   let memo = '';
   const photos = [];   // { file, crop, blob, url }
 
@@ -100,14 +105,16 @@ export async function openRecord({ partId = null, date = null } = {}) {
     level = Number(saved.level) || INTENSITY_MID; picked = Array.isArray(saved.picked) ? saved.picked : []; memo = saved.memo || '';
     unit = saved.unit || null;
     pv = saved.pv && typeof saved.pv === 'object' ? saved.pv : {};
+    if (saved.cmode === 'one' || saved.cmode === 'sets') cmode = saved.cmode;
+    cper = saved.cper || ''; csets = saved.csets || '';
   }
   const unitsNow = () => recordUnits(kind);
   const curUnit = () => { const us = unitsNow(); return us.includes(unit) ? unit : us[0]; };
   let finished = false, touched = false;
-  const hasContent = () => !!(String(amount).trim() || String(mins).trim() || String(secs).trim() || memo.trim() || picked.length || photos.length);
+  const hasContent = () => !!(String(amount).trim() || String(cper).trim() || String(mins).trim() || String(secs).trim() || memo.trim() || picked.length || photos.length);
   const persist = () => {
     if (finished) return;
-    if (hasContent()) draft.set(RKEY, { kind, curPart, curDate, amount, mins, secs, level, picked, unit, pv, memo, at: Date.now() });
+    if (hasContent()) draft.set(RKEY, { kind, curPart, curDate, amount, mins, secs, level, picked, unit, pv, cmode, cper, csets, memo, at: Date.now() });
     else if (touched) draft.clear(RKEY);   // 다 지웠으면 보관도 지운다(손대기 전엔 남의 보관을 건드리지 않는다)
   };
   const savePhotos = () => { if (!finished) draft.putFiles(RKEY, photos.map(({ file, crop, blob }) => ({ file, crop, blob }))); };
@@ -118,23 +125,32 @@ export async function openRecord({ partId = null, date = null } = {}) {
     const v = pv[name] ||= {};
     if (!us.includes(v.unit)) v.unit = us[0];
     const inp = (f, ph, mode = 'numeric') => `<input class="rp-i${mode === 'decimal' ? ' w' : ''}" data-pn="${esc(name)}" data-pf="${f}" type="number" inputmode="${mode}" min="0" placeholder="${ph}" value="${esc(v[f] ?? '')}" aria-label="${esc(name)} ${ph}">`;
-    const sets = `<span class="rp-x">×</span>${inp('sets', '1')}<span>세트</span>`;
+    const sm = v.unit === 'km' ? null : (v.sm ||= setMode);   // 횟수만 / 세트 × 횟수
+    const sets = sm === 'sets' ? `<span class="rp-x">×</span>${inp('sets', '1')}<span>세트</span>` : '';
     const fields = v.unit === 'reps' ? `${inp('reps', '0')}<span>회</span>${sets}`
       : v.unit === 'kg' ? `${inp('weight', '0', 'decimal')}<span>kg</span>${inp('reps', '0')}<span>회</span>${sets}`
       : v.unit === 'sec' ? `${inp('mins', '0')}<span>분</span>${inp('secs', '00')}<span>초</span>${sets}`
       : `${inp('km', '0', 'decimal')}<span>km</span>`;
     return `<div class="rec-part" data-row="${esc(name)}"><div class="rp-head"><span class="rp-n">${i + 1}</span><b>${esc(name)}</b>
       ${us.length > 1 ? `<div class="rp-units">${us.map(u => `<button class="chip ${u === v.unit ? 'on' : ''}" data-pu="${u}" data-pn="${esc(name)}">${UNIT_WORD[u]}</button>`).join('')}</div>` : ''}</div>
+      ${sm ? modeChips(sm, v.unit, `data-pn="${esc(name)}"`) : ''}
       <div class="rp-in">${fields}</div></div>`;
+  };
+  // 고른 종목으로 진행 중인 챌린지가 있으면 거기에도 더해진다고 미리 알려 준다
+  const linkedHtml = () => {
+    const ls = all.filter(x => isActiveOn(x.part, x.ch, curDate) && picked.includes(String(x.ch.exercise || '').trim()));
+    if (!ls.length) return '';
+    const daily = ls.some(x => x.ch.mode === 'daily');
+    return `<p class="rec-linked">🔥 진행 중인 챌린지에도 더해져요 · <b>${ls.map(x => esc(x.ch.title || x.ch.exercise)).join(', ')}</b>${daily ? '<br><span>매일 챌린지는 그날 기록을 합쳐 하루 목표를 채우면 완료돼요</span>' : ''}</p>`;
   };
   const partsOf = () => picked.map(name => {
     const v = pv[name] || {};
     const amount = v.unit === 'sec' ? (Number(v.mins) || 0) * 60 + (Number(v.secs) || 0) : v.unit === 'km' ? v.km : v.reps;
-    return { name, unit: v.unit, amount, sets: v.sets, weight: v.weight };
+    return { name, unit: v.unit, amount, sets: v.sm === 'sets' ? v.sets : 1, weight: v.weight };
   });
   // 세는 방식에 맞는 입력칸. 방식이 둘 이상이면 위에 고르는 칩을 둔다.
   const amountHtml = () => {
-    if (picked.length) { const myU = myUnitsFor(kind); return `<p class="tiny faint rp-guide">고른 순서대로 종목마다 적어 주세요</p>${picked.map((n, i) => partRow(n, i, myU)).join('')}`; }
+    if (picked.length) { const myU = myUnitsFor(kind); return `<p class="tiny faint rp-guide">고른 순서대로 종목마다 적어 주세요</p>${picked.map((n, i) => partRow(n, i, myU)).join('')}${linkedHtml()}`; }
     const us = unitsNow(), u = curUnit();
     const pick = us.length > 1 ? `<div class="chips rec-units" role="radiogroup" aria-label="세는 방식">${us.map(x => `<button class="chip ${x === u ? 'on' : ''}" role="radio" aria-checked="${x === u}" data-unit="${x}">${UNIT_WORD[x]}</button>`).join('')}</div>` : '';
     return pick + (u === 'reps'
@@ -146,6 +162,18 @@ export async function openRecord({ partId = null, date = null } = {}) {
           : `<div class="rec-amount"><input name="mins" type="number" inputmode="numeric" min="0" max="600" placeholder="0" value="${esc(mins)}" aria-label="분"><span>분</span>
                <input name="secs" type="number" inputmode="numeric" min="0" max="59" placeholder="00" value="${esc(secs)}" aria-label="초" class="sec"><span>초</span></div>
              <div class="quick">${[1, 5, 10, 30].map(n => `<button data-addmin="${n}">+${n}분</button>`).join('')}<button data-addsec="30">+30초</button></div>`);
+  };
+  // 챌린지(누적형) 숫자 칸: 횟수만 적거나, 세트 × 횟수로 적으면 곱해서 넣는다(거리는 그대로)
+  const chWord = u => (u === 'sec' ? '초' : u === 'km' ? 'km' : '회');
+  const chTotal = () => (Number(cper) || 0) * (Number(csets) || 0);
+  const chAmountHtml = ch => {
+    const w = chWord(ch.unit);
+    const cm = ch.unit === 'km' ? 'one' : cmode;
+    const chips = ch.unit === 'km' ? '' : `<div style="margin-top:10px">${modeChips(cm, ch.unit, 'data-cm="1"')}</div>`;
+    if (cm === 'sets') return `${chips}<div class="rp-in ch-sets"><input class="rp-i" name="cper" type="number" inputmode="numeric" min="0" placeholder="0" value="${esc(cper)}" aria-label="한 세트 ${w}"><span>${w}</span><span class="rp-x">×</span><input class="rp-i" name="csets" type="number" inputmode="numeric" min="0" placeholder="0" value="${esc(csets)}" aria-label="세트"><span>세트</span><b class="ch-total">${chTotal() ? `= ${chTotal()}${w}` : ''}</b></div>`;
+    return `${chips}<label class="field" style="margin:10px 0 0"><span>몇 ${w} 했어요?</span>
+      <input class="input" name="amount" type="number" inputmode="decimal" min="0" placeholder="0" value="${esc(amount)}"></label>
+      <div class="quick">${(ch.unit === 'km' ? [1, 3, 5] : ch.unit === 'sec' ? [30, 60, 120] : [10, 30, 50, 100]).map(n => `<button data-add="${n}">+${n}</button>`).join('')}</div>`;
   };
   const paintAmount = () => { const box = body.querySelector('.rec-amt-box'); if (box) box.innerHTML = amountHtml(); };
   const body = document.createElement('div');
@@ -165,9 +193,7 @@ export async function openRecord({ partId = null, date = null } = {}) {
         ${x ? `<div class="card flat" style="margin-bottom:12px"><p class="small muted">${esc(describe(x.ch))}</p>
           ${x.ch.mode === 'daily'
             ? `<p style="margin-top:6px;font-weight:800">${done ? '이 날은 이미 완료했어요 ✓' : `오늘 목표: ${esc(goalText(x.ch))}`}</p>`
-            : `<label class="field" style="margin:10px 0 0"><span>몇 ${x.ch.unit === 'sec' ? '초' : x.ch.unit === 'km' ? 'km' : '회'} 했어요?</span>
-                <input class="input" name="amount" type="number" inputmode="decimal" min="0" placeholder="0" value="${esc(amount)}"></label>
-               <div class="quick">${(x.ch.unit === 'km' ? [1, 3, 5] : x.ch.unit === 'sec' ? [30, 60, 120] : [10, 30, 50, 100]).map(n => `<button data-add="${n}">+${n}</button>`).join('')}</div>`}
+            : chAmountHtml(x.ch)}
           </div>` : ''}`
       : `
         <div class="rec-items" data-nodrag><p class="tiny faint">세부 종목 · ${MAX_ITEMS}개까지 (선택) · 고르면 종목마다 따로 적어요</p>${[...itemsFor(kind), { label: '내가 추가한 운동', items: myItemsFor(kind), mine: true }].map(g => `<p class="grp">${esc(g.label)}</p>
@@ -189,6 +215,8 @@ export async function openRecord({ partId = null, date = null } = {}) {
     const mi = body.querySelector('[name=mins]'); if (mi) mins = mi.value;
     const se = body.querySelector('[name=secs]'); if (se) secs = se.value;
     const m = body.querySelector('[name=memo]'); if (m) memo = m.value;
+    const cp = body.querySelector('[name=cper]'); if (cp) cper = cp.value;
+    const cs = body.querySelector('[name=csets]'); if (cs) csets = cs.value;
   };
   paint();
   const s = sheet({ title: '기록하기', content: body, tall: false, onClose: () => {
@@ -246,7 +274,24 @@ export async function openRecord({ partId = null, date = null } = {}) {
   on(body, '[data-addsec]', 'click', (e, b) => setClock(clockNow() + Number(b.dataset.addsec)));
   body.addEventListener('change', e => { if (e.target.name === 'secs' && Number(e.target.value) > 59) setClock(clockNow()); });
   on(body, '[data-pu]', 'click', (e, b) => { const v = pv[b.dataset.pn] ||= {}; if (v.unit !== b.dataset.pu) { v.unit = b.dataset.pu; paintAmount(); } });
-  body.addEventListener('input', e => { const t = e.target; if (t.dataset?.pf) (pv[t.dataset.pn] ||= {})[t.dataset.pf] = t.value; });
+  body.addEventListener('input', e => {
+    const t = e.target;
+    if (t.dataset?.pf) (pv[t.dataset.pn] ||= {})[t.dataset.pf] = t.value;
+    if (t.name === 'cper' || t.name === 'csets') {   // 세트 × 횟수 = 합계를 바로 보여 준다
+      keep();
+      const x = all.find(a => a.part.id === curPart), b = body.querySelector('.ch-total');
+      if (b && x) b.textContent = chTotal() ? `= ${chTotal()}${chWord(x.ch.unit)}` : '';
+    }
+  });
+  on(body, '[data-sm]', 'click', (e, b) => {   // 횟수만 ↔ 세트 × 횟수 (고른 방식은 다음에도 기억)
+    keep();
+    setMode = b.dataset.sm;
+    localStorage.setItem(SET_MODE, setMode);
+    if (b.dataset.cm) { cmode = setMode; paint(); return; }
+    const v = pv[b.dataset.pn] ||= {};
+    v.sm = setMode;
+    paintAmount();
+  });
   body.addEventListener('change', e => {   // 60초가 넘으면 분으로 올린다
     const t = e.target;
     if (t.dataset?.pf !== 'secs' || !(Number(t.value) > 59)) return;
@@ -254,7 +299,7 @@ export async function openRecord({ partId = null, date = null } = {}) {
     v.mins = String(Math.floor(total / 60)); v.secs = String(total % 60 || ''); paintAmount();
   });
   on(body, '[data-unit]', 'click', (e, b) => { keep(); const before = curUnit(); unit = b.dataset.unit; if (before !== 'sec' && unit !== 'sec' && before !== unit) amount = ''; paintAmount(); });
-  on(body, '[data-part]', 'click', (e, b) => { keep(); curPart = b.dataset.part; amount = ''; paint(); });
+  on(body, '[data-part]', 'click', (e, b) => { keep(); curPart = b.dataset.part; amount = cper = csets = ''; paint(); });
   on(body, '[data-level]', 'click', (e, b) => { keep(); level = Number(b.dataset.level); paint(); });
   on(body, '[data-add]', 'click', (e, b) => { const i = body.querySelector('[name=amount]'); i.value = Math.round(((Number(i.value) || 0) + Number(b.dataset.add)) * 10) / 10; spring(i, {}, { transform: t => `scale(${1.04 - 0.04 * t})` }); });
   on(body, '[data-rm]', 'click', (e, b) => { e.stopPropagation(); keep(); const [p] = photos.splice(Number(b.dataset.rm), 1); URL.revokeObjectURL(p.url); paint(); savePhotos(); });
@@ -293,7 +338,9 @@ export async function openRecord({ partId = null, date = null } = {}) {
       const day = recordDate({ picked: curDate, openedOn: choices[0].key });
       if (kind === 'challenge') {
         const x = all.find(a => a.part.id === curPart);
-        await api.entries.add({ partId: curPart, date: day, amount: x.ch.mode === 'daily' ? dailyAmount(x.ch) : Number(amount), memo });
+        const bySets = x.ch.mode !== 'daily' && x.ch.unit !== 'km' && cmode === 'sets';
+        if (bySets && !(chTotal() > 0)) { busy(btn, false); shake(body.querySelector('.ch-sets') || btn); toast(`한 세트에 몇 ${chWord(x.ch.unit)}, 몇 세트 했는지 적어 주세요`); return; }
+        await api.entries.add({ partId: curPart, date: day, amount: x.ch.mode === 'daily' ? dailyAmount(x.ch) : bySets ? chTotal() : Number(amount), memo });
       } else {
         if (picked.length) {   // 종목별 기록
           let parts;
@@ -303,10 +350,12 @@ export async function openRecord({ partId = null, date = null } = {}) {
             shake(row || btn); row?.scrollIntoView({ block: 'center', behavior: 'smooth' }); toast(er.message); return;
           }
           const t = partsTotal(parts);
-          await api.workouts.log({ kind, unit: t.unit, amount: t.amount, parts, items: picked, intensity: level, memo, photos: photos.map(p => p.blob), date: day });
+          const post = await api.workouts.log({ kind, unit: t.unit, amount: t.amount, parts, items: picked, intensity: level, memo, photos: photos.map(p => p.blob), date: day });
           localStorage.setItem(LAST_KIND, kind);
           finished = true; draft.clear(RKEY); drawCheck(btn, '기록했어요'); changed();
-          setTimeout(() => { s.close(); toast('커뮤니티에 올라갔어요'); }, 750);
+          const cnt = post?.workout?.counted || [];
+          const msg = cnt.length ? `챌린지에도 더했어요 · ${cnt.map(c => `${c.title} ${c.daily ? '오늘 완료' : `+${fmtAmount(c.unit, Number(c.amount))}`}`).join(', ')}` : '커뮤니티에 올라갔어요';
+          setTimeout(() => { s.close(); toast(msg, cnt.length ? 3500 : undefined); }, 750);
           return;
         }
         const u = curUnit();

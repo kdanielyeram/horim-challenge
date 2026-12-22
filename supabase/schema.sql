@@ -128,6 +128,9 @@ alter table notices add constraint notices_text_check check (char_length(text) b
 alter table posts add column if not exists workout jsonb;
 alter table posts add column if not exists work_date date;
 alter table posts add column if not exists entry_id uuid references entries on delete cascade;
+-- 일반 운동 기록에서 챌린지에 넣은 몫: 그 기록을 지우면 같이 빠진다
+alter table entries add column if not exists post_id uuid references posts on delete cascade;
+create index if not exists entries_post_idx on entries (post_id) where post_id is not null;
 create index if not exists posts_work_date_idx on posts (work_date);
 -- 피드백: 회원이 보내고 사범님만 읽는다. 탈퇴하면 함께 지워진다.
 create table if not exists feedback (
@@ -487,6 +490,34 @@ begin
   if not found then raise exception '챌린지를 찾을 수 없어요'; end if;
 end $$;
 
+-- 함께 하는 친구들에게 알림(10명 이하 챌린지만 · 친구마다 하루 한 번). 반 전체 챌린지는 조용히.
+create or replace function _tell_partners(cid uuid, mid uuid) returns void language plpgsql security definer set search_path = public, extensions as $$
+begin
+  if (select count(*) from participations q where q.challenge_id = cid and q.status <> 'declined') <= 10 then
+    perform _notify(q.member_id, 'partner', cid, mid) from participations q
+    where q.challenge_id = cid and q.status = 'active' and q.member_id <> mid
+      and not exists (select 1 from notifications n where n.member_id = q.member_id and n.kind = 'partner' and n.ref_id = cid
+                        and n.from_id = mid and (n.created_at at time zone 'Asia/Seoul')::date = kst_today());
+  end if;
+end $$;
+
+-- 일반 운동 기록이 챌린지에 주는 몫 (js/core/catalog.js challengeShare 와 같은 규칙)
+-- 같은 종목 이름 + 맞는 세는 방식만. 횟수 챌린지는 무게 운동 횟수도 치고, 무게 챌린지는 정한 무게 이상만 친다.
+create or replace function _share(c challenges, parts jsonb) returns numeric language sql immutable set search_path = public, extensions as $$
+  select case
+    when jsonb_typeof(parts) is distinct from 'array'
+      or not exists (select 1 from jsonb_array_elements(parts) x where trim(x->>'name') = trim(c.exercise)) then 0
+    when c.unit = 'done' then 1
+    else (select case when c.unit = 'km' then round(coalesce(sum(v), 0), 1) else round(coalesce(sum(v), 0)) end from (
+      select (x->>'amount')::numeric * case when x->>'unit' = 'km' then 1 else coalesce((x->>'sets')::numeric, 1) end as v
+      from jsonb_array_elements(parts) x
+      where trim(x->>'name') = trim(c.exercise)
+        and case c.unit when 'reps' then x->>'unit' in ('reps', 'kg')
+                        when 'kg' then x->>'unit' = 'kg' and (x->>'weight')::numeric >= coalesce(c.weight, 0)
+                        else x->>'unit' = c.unit end) t)
+  end
+$$;
+
 create or replace function add_entry(part_id uuid, d date, amount numeric, memo text default '') returns jsonb
 language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _approved(); p participations; c challenges; e entries; today date := kst_today(); done numeric;
@@ -509,13 +540,7 @@ begin
   end if;
   insert into entries (participation_id, member_id, date, amount, memo, late)
   values (p.id, m.id, d, amt, left(coalesce(memo, ''), 80), d < today) returning * into e;
-  -- 함께 하는 친구들에게 알림(10명 이하 챌린지만 · 친구마다 하루 한 번). 반 전체 챌린지는 조용히.
-  if (select count(*) from participations q where q.challenge_id = c.id and q.status <> 'declined') <= 10 then
-    perform _notify(q.member_id, 'partner', c.id, m.id) from participations q
-    where q.challenge_id = c.id and q.status = 'active' and q.member_id <> m.id
-      and not exists (select 1 from notifications n where n.member_id = q.member_id and n.kind = 'partner' and n.ref_id = c.id
-                        and n.from_id = m.id and (n.created_at at time zone 'Asia/Seoul')::date = today);
-  end if;
+  perform _tell_partners(c.id, m.id);
   -- 커뮤니티에 저절로 올라간다
   insert into posts (member_id, text, workout, work_date, entry_id)
   values (m.id, e.memo, jsonb_build_object('kind', 'challenge', 'label', left(coalesce(nullif(c.title, ''), c.exercise), 60),
@@ -542,6 +567,7 @@ create or replace function log_workout(p_kind text, p_amount numeric, p_intensit
 language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _approved(); p posts; ph text; u text; cap numeric; amt numeric; d date := coalesce(p_date, kst_today()); w jsonb; its text[];
   pj jsonb; pts jsonb := '[]'; pn text; pu text; pa numeric; ps int; pw numeric; base text;
+  q participations; c challenges; sh numeric; ea numeric; dn numeric; cnt jsonb := '[]';
 begin
   -- 시간은 초(분·초로 입력), 러닝은 km(소수 한 자리), 발차기는 횟수
   u := case when p_kind in ('poomsae', 'kyorugi', 'fitness', 'etc') then 'sec' when p_kind = 'kick' then 'reps' when p_kind = 'run' then 'km' end;
@@ -603,6 +629,30 @@ begin
   insert into posts (member_id, text, photos, workout, work_date)
   values (m.id, left(trim(coalesce(p_memo, '')), 200), coalesce(p_photos, '{}'), w, d)
   returning * into p;
+  -- 그날 진행 중인 내 챌린지에도 넣는다(같은 종목 · 맞는 세는 방식). 피드 글은 따로 만들지 않는다.
+  -- 누적형은 그 몫만큼, 매일형은 그날 일반 기록을 합쳐 하루 목표를 채웠을 때 완료로.
+  if jsonb_array_length(pts) > 0 then
+    for q in select * from participations x where x.member_id = m.id and x.status = 'active' and x.start_date <= d order by x.created_at loop
+      select * into c from challenges where id = q.challenge_id;
+      continue when c.id is null or d > q.start_date + c.days - 1 or _share(c, pts) <= 0;
+      if c.mode = 'daily' then
+        select coalesce(sum(x.amount), 0) into dn from entries x where x.participation_id = q.id and x.date = d;
+        continue when dn >= _daily_amount(c);
+        select coalesce(sum(_share(c, x.workout->'parts')), 0) into sh from posts x where x.member_id = m.id and x.work_date = d;
+        continue when sh < _daily_amount(c);
+        ea := _daily_amount(c);
+      else
+        ea := least(_share(c, pts), case c.unit when 'reps' then 10000 when 'sec' then 86400 when 'km' then 300 when 'kg' then 100000 else 1 end);
+      end if;
+      insert into entries (participation_id, member_id, date, amount, memo, late, post_id)
+      values (q.id, m.id, d, ea, left(p.text, 80), d < kst_today(), p.id);
+      perform _tell_partners(c.id, m.id);
+      cnt := cnt || jsonb_build_object('title', left(coalesce(nullif(c.title, ''), c.exercise), 60), 'amount', ea, 'unit', c.unit, 'daily', c.mode = 'daily');
+    end loop;
+    if jsonb_array_length(cnt) > 0 then
+      update posts set workout = workout || jsonb_build_object('counted', cnt) where id = p.id returning * into p;
+    end if;
+  end if;
   return to_jsonb(p);
 end $$;
 
@@ -952,7 +1002,7 @@ drop trigger if exists notifications_push on notifications;
 create trigger notifications_push after insert on notifications for each row execute function _push_out();
 
 -- 서버 설정 버전 (앱의 js/version.js SCHEMA_VERSION 과 같아야 한다). 낮으면 앱이 사범님께 이 파일을 다시 실행하라고 알려 준다.
-create or replace function schema_version() returns int language sql immutable as $$ select 25 $$;
+create or replace function schema_version() returns int language sql immutable as $$ select 26 $$;
 
 revoke all on all functions in schema public from public, anon;
 grant execute on all functions in schema public to authenticated;

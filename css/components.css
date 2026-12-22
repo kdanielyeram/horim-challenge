@@ -536,3 +536,12 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 .work-parts li { display: flex; justify-content: space-between; gap: 10px; font-size: 14px; padding: 3px 0; }
 .work-parts li span { color: var(--text-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .work-parts li b { flex: none; font-variant-numeric: tabular-nums; }
+/* 횟수만 / 세트 × 횟수 고르기 */
+.rp-mode { display: inline-flex; margin-top: 8px; padding: 3px; gap: 2px; border-radius: 10px; background: var(--surface); box-shadow: inset 0 0 0 1px var(--line, rgba(0,0,0,.08)); }
+.rp-mode button { height: 28px; padding: 0 12px; border: 0; border-radius: 8px; background: transparent; color: var(--text-2); font-size: 12px; font-weight: 700; }
+.rp-mode button.on { background: var(--accent); color: #fff; }
+.ch-sets { margin-top: 10px; }
+.ch-total { margin-left: 6px; font-size: 16px; font-variant-numeric: tabular-nums; }
+.rec-linked { margin: 4px 0 8px; padding: 9px 12px; border-radius: 12px; background: rgba(179, 32, 42, .08); font-size: 13px; line-height: 1.45; }
+.rec-linked span { color: var(--text-2); font-size: 12px; }
+.work-counted { margin: 6px 0 0; font-size: 12px; font-weight: 700; color: var(--accent); }

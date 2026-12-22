@@ -242,6 +242,18 @@ export function partsTotal(parts) {
   const amount = parts.filter(p => base(p.unit) === unit).reduce((t, p) => t + p.amount * (p.sets || 1), 0);
   return { unit, amount: unit === 'km' ? r1(amount) : amount };
 }
+// 일반 기록 → 진행 중인 챌린지 몫 (supabase/schema.sql _share 와 같은 규칙)
+// 같은 종목 이름 + 맞는 세는 방식만 더한다. 횟수 챌린지는 무게 운동 횟수도 치고, 무게 챌린지는 정한 무게 이상만 친다.
+export function challengeShare(ch, parts) {
+  const name = String(ch?.exercise || '').trim();
+  const same = (Array.isArray(parts) ? parts : []).filter(p => String(p?.name || '').trim() === name);
+  if (!same.length) return 0;
+  if (ch.unit === 'done') return 1;
+  const fits = p => (ch.unit === 'reps' ? p.unit === 'reps' || p.unit === 'kg'
+    : ch.unit === 'kg' ? p.unit === 'kg' && Number(p.weight) >= (Number(ch.weight) || 0) : p.unit === ch.unit);
+  const n = same.filter(fits).reduce((t, p) => t + Number(p.amount) * (p.unit === 'km' ? 1 : Number(p.sets) || 1), 0);
+  return ch.unit === 'km' ? r1(n) : Math.round(n);
+}
 export function partText(p) {
   const x = p.sets > 1 ? ` × ${p.sets}세트` : '';
   if (p.unit === 'km') return `${num(p.amount)}km`;
