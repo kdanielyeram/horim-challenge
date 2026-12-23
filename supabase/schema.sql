@@ -406,13 +406,23 @@ begin
   return jsonb_build_object('member', member_json(m), 'old', old);
 end $$;
 
-create or replace function change_pin(old_pin text, new_pin text) returns void language plpgsql security definer set search_path = public, extensions as $$
-declare m members := _me();
+-- PIN 바꾸기: 로그인처럼 틀린 횟수를 세서 잠근다(잠금 해제된 폰을 잠깐 쥔 사람이 지금 PIN을 맞혀 보지 못하게).
+-- 실패를 남기려고 예외 대신 {error} 로 돌려준다(예외면 남긴 실패도 되돌려진다). 잠금 없는 예전 change_pin 은 없앤다.
+drop function if exists change_pin(text, text);
+create or replace function update_pin(old_pin text, new_pin text) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare m members := _me(); k text := lower(m.nickname); msg text;
 begin
-  if m.pin_hash is distinct from crypt(coalesce(old_pin, ''), m.pin_hash) then raise exception '지금 PIN이 맞지 않아요'; end if;
+  msg := _throttled('login', k);
+  if msg is not null then return jsonb_build_object('error', msg); end if;
+  if m.pin_hash is distinct from crypt(coalesce(old_pin, ''), m.pin_hash) then
+    perform _fail('login', k);
+    return jsonb_build_object('error', coalesce(_throttled('login', k), '지금 PIN이 맞지 않아요'));
+  end if;
   perform _check_pin(new_pin);
   update members set pin_hash = crypt(new_pin, gen_salt('bf', 8)) where id = m.id;
   delete from devices where member_id = m.id and auth_uid is distinct from auth.uid();   -- 다른 폰은 로그아웃
+  delete from auth_fails f where f.kind = 'login' and f.key = k and f.auth_uid = auth.uid();
+  return jsonb_build_object('ok', true);
 end $$;
 
 -- 탈퇴: 지울 사진 경로를 돌려주고(앱이 저장소에서 지움) 회원을 지우면 나머지는 연쇄 삭제.
@@ -433,6 +443,10 @@ create or replace function _daily_amount(c challenges) returns numeric language 
               when c.unit in ('reps', 'kg') then coalesce(c.per_set, 0) * coalesce(c.sets, 1)
               else coalesce(c.target, 0) end $$;
 
+-- 숫자 칸: 비었거나 숫자가 아니면 null(원시 DB 오류 대신 아래에서 한국어로 안내)
+create or replace function _num(t text) returns numeric language plpgsql immutable as $$
+begin return nullif(trim(t), '')::numeric; exception when others then return null; end $$;
+
 create or replace function create_challenge(ch jsonb, invite_ids uuid[] default '{}', start_option text default 'today', join_self boolean default true)
 returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _approved(); c challenges; s date; pid uuid; mid uuid;
@@ -443,8 +457,8 @@ begin
   s := kst_today() + case when start_option = 'tomorrow' then 1 else 0 end;
   insert into challenges (created_by, title, category, exercise, side, unit, mode, per_set, sets, weight, target, days, end_date)
   values (m.id, coalesce(ch->>'title', ''), coalesce(ch->>'category', ''), ch->>'exercise', nullif(ch->>'side', ''),
-          ch->>'unit', ch->>'mode', (ch->>'perSet')::numeric, (ch->>'sets')::numeric, (ch->>'weight')::numeric,
-          (ch->>'target')::numeric, (ch->>'days')::int,
+          ch->>'unit', ch->>'mode', _num(ch->>'perSet'), _num(ch->>'sets'), _num(ch->>'weight'),
+          _num(ch->>'target'), (ch->>'days')::int,
           case when ch->>'mode' = 'total' then s + (ch->>'days')::int - 1 end)
   returning * into c;
   if c.mode = 'total' and (c.target is null or c.target <= 0) then raise exception '목표 숫자를 적어 주세요'; end if;
@@ -557,17 +571,39 @@ begin
   delete from entries where id = e.id;
 end $$;
 
+-- 챌린지 기록 고치기(최근 7일 안의 내 기록): 숫자·메모. 커뮤니티 글도 같이 맞춘다. 매일형은 메모만.
+create or replace function update_entry(p_entry_id uuid, p_amount numeric, p_memo text default '') returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare m members := _approved(); e entries; q participations; c challenges; amt numeric; cap numeric;
+begin
+  select * into e from entries where id = p_entry_id for update;
+  if e.id is null or e.member_id <> m.id then raise exception '본인 기록만 고칠 수 있어요'; end if;
+  if e.post_id is not null then raise exception '운동 기록에서 함께 더해진 몫이에요. 그 운동 기록을 고쳐 주세요'; end if;
+  if e.date < kst_today() - 6 then raise exception '최근 7일 안의 기록만 고칠 수 있어요'; end if;
+  select * into q from participations where id = e.participation_id;
+  select * into c from challenges where id = q.challenge_id;
+  if c.mode = 'daily' then
+    amt := e.amount;
+  else
+    amt := p_amount;
+    if amt is null or amt <= 0 then raise exception '숫자를 적어 주세요'; end if;
+    cap := case c.unit when 'reps' then 10000 when 'sec' then 86400 when 'km' then 300 when 'kg' then 100000 else 1 end;
+    if amt > cap then raise exception '한 번에 기록할 수 있는 숫자를 넘었어요 (최대 %)', cap; end if;
+  end if;
+  update entries set amount = amt, memo = left(trim(coalesce(p_memo, '')), 80) where id = e.id returning * into e;
+  update posts set text = e.memo, workout = workout || jsonb_build_object('amount', amt) where entry_id = e.id;
+  return to_jsonb(e);
+end $$;
+
 -- ───────────────────────── 커뮤니티
 drop function if exists log_workout(text, numeric, int, text, text[], date);   -- 예전 모양(세부 종목 없음)
 drop function if exists log_workout(text, numeric, int, text, text[], date, text[]);   -- 예전 모양(세는 방식 고정)
 drop function if exists log_workout(text, numeric, int, text, text[], date, text[], text);   -- 예전 모양(종목별 기록 없음)
-create or replace function log_workout(p_kind text, p_amount numeric, p_intensity int default 5, p_memo text default '',
-  p_photos text[] default '{}', p_date date default null, p_items text[] default '{}', p_unit text default null,
-  p_parts jsonb default null) returns jsonb
-language plpgsql security definer set search_path = public, extensions as $$
-declare m members := _approved(); p posts; ph text; u text; cap numeric; amt numeric; d date := coalesce(p_date, kst_today()); w jsonb; its text[];
+-- 운동 기록 내용 검사 → posts.workout (log_workout · update_workout 이 같이 쓴다)
+create or replace function _workout_json(p_kind text, p_amount numeric, p_intensity int, p_items text[], p_unit text, p_parts jsonb) returns jsonb
+language plpgsql immutable set search_path = public, extensions as $$
+declare u text; cap numeric; amt numeric; w jsonb; its text[];
   pj jsonb; pts jsonb := '[]'; pn text; pu text; pa numeric; ps int; pw numeric; base text;
-  q participations; c challenges; sh numeric; ea numeric; dn numeric; cnt jsonb := '[]';
 begin
   -- 시간은 초(분·초로 입력), 러닝은 km(소수 한 자리), 발차기는 횟수
   u := case when p_kind in ('poomsae', 'kyorugi', 'fitness', 'etc') then 'sec' when p_kind = 'kick' then 'reps' when p_kind = 'run' then 'km' end;
@@ -610,11 +646,6 @@ begin
   if amt is null or amt <= 0 then raise exception '숫자를 적어 주세요'; end if;
   cap := case u when 'sec' then 36000 when 'reps' then 10000 else 300 end;
   if jsonb_array_length(pts) = 0 and amt > cap then raise exception '한 번에 기록할 수 있는 숫자를 넘었어요 (최대 %)', cap; end if;   -- 종목별 기록은 종목마다 따로 확인했다
-  if d > kst_today() or d < kst_today() - 6 then raise exception '최근 7일까지만 기록할 수 있어요'; end if;
-  if cardinality(coalesce(p_photos, '{}')) > 4 then raise exception '사진은 4장까지 올릴 수 있어요'; end if;
-  foreach ph in array coalesce(p_photos, '{}') loop
-    if split_part(ph, '/', 1) <> m.id::text then raise exception '사진 경로가 올바르지 않아요'; end if;
-  end loop;
   w := jsonb_build_object('kind', p_kind, 'amount', amt, 'unit', u, 'intensity', case when p_intensity between 1 and 10 then p_intensity else 5 end);
   if jsonb_array_length(pts) > 0 then
     w := w || jsonb_build_object('parts', pts);
@@ -626,34 +657,104 @@ begin
     its := its[1:8];
   end if;
   if cardinality(its) > 0 then w := w || jsonb_build_object('items', to_jsonb(its)); end if;
+  return w;
+end $$;
+
+-- 일반 기록 한 개를 그날 진행 중인 내 챌린지에 넣는다(같은 종목 · 맞는 세는 방식). 피드 글은 따로 만들지 않는다.
+-- 누적형은 그 몫만큼, 매일형은 그날 그 기록까지의 일반 기록을 합쳐 하루 목표를 채웠을 때 완료로. 넣은 목록을 돌려준다.
+create or replace function _count_post(p posts, tell boolean) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare pts jsonb := p.workout->'parts'; d date := p.work_date; q participations; c challenges; sh numeric; ea numeric; dn numeric; cnt jsonb := '[]';
+begin
+  if jsonb_typeof(pts) is distinct from 'array' or jsonb_array_length(pts) = 0 or d is null then return cnt; end if;
+  for q in select * from participations x where x.member_id = p.member_id and x.status = 'active' and x.start_date <= d order by x.created_at loop
+    select * into c from challenges where id = q.challenge_id;
+    continue when c.id is null or d > q.start_date + c.days - 1 or _share(c, pts) <= 0;
+    if c.mode = 'daily' then
+      select coalesce(sum(x.amount), 0) into dn from entries x where x.participation_id = q.id and x.date = d;
+      continue when dn >= _daily_amount(c);
+      select coalesce(sum(_share(c, x.workout->'parts')), 0) into sh from posts x
+        where x.member_id = p.member_id and x.work_date = d and x.created_at <= p.created_at;
+      continue when sh < _daily_amount(c);
+      ea := _daily_amount(c);
+    else
+      ea := least(_share(c, pts), case c.unit when 'reps' then 10000 when 'sec' then 86400 when 'km' then 300 when 'kg' then 100000 else 1 end);
+    end if;
+    insert into entries (participation_id, member_id, date, amount, memo, late, post_id, created_at)   -- 다시 세도 기록한 때는 원래 기록 그대로
+    values (q.id, p.member_id, d, ea, left(p.text, 80), d < (p.created_at at time zone 'Asia/Seoul')::date, p.id, p.created_at);
+    if tell then perform _tell_partners(c.id, p.member_id); end if;
+    cnt := cnt || jsonb_build_object('title', left(coalesce(nullif(c.title, ''), c.exercise), 60), 'amount', ea, 'unit', c.unit, 'daily', c.mode = 'daily');
+  end loop;
+  return cnt;
+end $$;
+
+-- 그날 내 일반 기록들이 챌린지에 넣은 몫을 처음부터 다시 센다(기록을 고치거나 지운 뒤). 두 번 더해지지 않는다.
+create or replace function _recount_day(mid uuid, d date) returns void language plpgsql security definer set search_path = public, extensions as $$
+declare p posts; cnt jsonb;
+begin
+  if mid is null or d is null then return; end if;
+  delete from entries e using posts x where e.post_id = x.id and x.member_id = mid and x.work_date = d;
+  for p in select * from posts x where x.member_id = mid and x.work_date = d and x.workout ? 'parts' order by x.created_at, x.id loop
+    cnt := _count_post(p, false);
+    update posts set workout = (workout - 'counted') || case when jsonb_array_length(cnt) > 0 then jsonb_build_object('counted', cnt) else '{}' end
+      where id = p.id;
+  end loop;
+end $$;
+
+drop function if exists log_workout(text, numeric, int, text, text[], date);   -- 예전 모양(세부 종목 없음)
+drop function if exists log_workout(text, numeric, int, text, text[], date, text[]);   -- 예전 모양(세는 방식 고정)
+drop function if exists log_workout(text, numeric, int, text, text[], date, text[], text);   -- 예전 모양(종목별 기록 없음)
+create or replace function log_workout(p_kind text, p_amount numeric, p_intensity int default 5, p_memo text default '',
+  p_photos text[] default '{}', p_date date default null, p_items text[] default '{}', p_unit text default null,
+  p_parts jsonb default null) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare m members := _approved(); p posts; ph text; d date := coalesce(p_date, kst_today()); w jsonb; cnt jsonb;
+begin
+  w := _workout_json(p_kind, p_amount, p_intensity, p_items, p_unit, p_parts);
+  if d > kst_today() or d < kst_today() - 6 then raise exception '최근 7일까지만 기록할 수 있어요'; end if;
+  if cardinality(coalesce(p_photos, '{}')) > 4 then raise exception '사진은 4장까지 올릴 수 있어요'; end if;
+  foreach ph in array coalesce(p_photos, '{}') loop
+    if split_part(ph, '/', 1) <> m.id::text then raise exception '사진 경로가 올바르지 않아요'; end if;
+  end loop;
   insert into posts (member_id, text, photos, workout, work_date)
   values (m.id, left(trim(coalesce(p_memo, '')), 200), coalesce(p_photos, '{}'), w, d)
   returning * into p;
-  -- 그날 진행 중인 내 챌린지에도 넣는다(같은 종목 · 맞는 세는 방식). 피드 글은 따로 만들지 않는다.
-  -- 누적형은 그 몫만큼, 매일형은 그날 일반 기록을 합쳐 하루 목표를 채웠을 때 완료로.
-  if jsonb_array_length(pts) > 0 then
-    for q in select * from participations x where x.member_id = m.id and x.status = 'active' and x.start_date <= d order by x.created_at loop
-      select * into c from challenges where id = q.challenge_id;
-      continue when c.id is null or d > q.start_date + c.days - 1 or _share(c, pts) <= 0;
-      if c.mode = 'daily' then
-        select coalesce(sum(x.amount), 0) into dn from entries x where x.participation_id = q.id and x.date = d;
-        continue when dn >= _daily_amount(c);
-        select coalesce(sum(_share(c, x.workout->'parts')), 0) into sh from posts x where x.member_id = m.id and x.work_date = d;
-        continue when sh < _daily_amount(c);
-        ea := _daily_amount(c);
-      else
-        ea := least(_share(c, pts), case c.unit when 'reps' then 10000 when 'sec' then 86400 when 'km' then 300 when 'kg' then 100000 else 1 end);
-      end if;
-      insert into entries (participation_id, member_id, date, amount, memo, late, post_id)
-      values (q.id, m.id, d, ea, left(p.text, 80), d < kst_today(), p.id);
-      perform _tell_partners(c.id, m.id);
-      cnt := cnt || jsonb_build_object('title', left(coalesce(nullif(c.title, ''), c.exercise), 60), 'amount', ea, 'unit', c.unit, 'daily', c.mode = 'daily');
-    end loop;
-    if jsonb_array_length(cnt) > 0 then
-      update posts set workout = workout || jsonb_build_object('counted', cnt) where id = p.id returning * into p;
-    end if;
+  cnt := _count_post(p, true);
+  if jsonb_array_length(cnt) > 0 then
+    update posts set workout = workout || jsonb_build_object('counted', cnt) where id = p.id returning * into p;
   end if;
   return to_jsonb(p);
+end $$;
+
+-- 일반 운동 기록 고치기: 같은 글(응원·댓글 그대로)에서 숫자·종목·날짜·사진·메모를 바꾸고 챌린지 몫을 다시 센다.
+-- 최근 7일 안의 내 기록만. p_photos 가 null 이면 사진은 그대로, 배열이면 바꾸고 빠진 사진 경로를 removed_photos 로 알려 준다.
+create or replace function update_workout(p_post_id uuid, p_kind text, p_amount numeric, p_intensity int default 5, p_memo text default '',
+  p_photos text[] default null, p_date date default null, p_items text[] default '{}', p_unit text default null,
+  p_parts jsonb default null) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare m members := _approved(); o posts; p posts; d date; od date; w jsonb; ph text; gone text[] := '{}';
+begin
+  select * into o from posts where id = p_post_id for update;
+  if o.id is null or o.hidden then raise exception '글을 찾을 수 없어요'; end if;
+  if o.member_id <> m.id then raise exception '본인 기록만 고칠 수 있어요'; end if;
+  if o.workout is null then raise exception '운동 기록이 아니에요'; end if;
+  if o.workout->>'kind' = 'challenge' then raise exception '챌린지 기록은 챌린지 기록 고치기로 바꿔 주세요'; end if;
+  od := coalesce(o.work_date, (o.created_at at time zone 'Asia/Seoul')::date);
+  if od < kst_today() - 6 then raise exception '최근 7일 안의 기록만 고칠 수 있어요'; end if;
+  d := coalesce(p_date, od);
+  w := _workout_json(p_kind, p_amount, p_intensity, p_items, p_unit, p_parts);
+  if d > kst_today() or d < kst_today() - 6 then raise exception '최근 7일까지만 기록할 수 있어요'; end if;
+  if p_photos is not null then
+    if cardinality(p_photos) > 4 then raise exception '사진은 4장까지 올릴 수 있어요'; end if;
+    foreach ph in array p_photos loop
+      if split_part(ph, '/', 1) <> m.id::text then raise exception '사진 경로가 올바르지 않아요'; end if;
+    end loop;
+    select coalesce(array_agg(x), '{}') into gone from unnest(o.photos) x where not (x = any (p_photos));
+  end if;
+  update posts set text = left(trim(coalesce(p_memo, '')), 200), photos = coalesce(p_photos, photos), workout = w, work_date = d where id = o.id;
+  perform _recount_day(m.id, od);
+  if d <> od then perform _recount_day(m.id, d); end if;
+  select * into p from posts where id = o.id;
+  return to_jsonb(p) || jsonb_build_object('removed_photos', to_jsonb(gone));
 end $$;
 
 create or replace function create_post(p_text text, p_photos text[] default '{}', p_tag jsonb default null) returns jsonb
@@ -686,6 +787,7 @@ begin
   if p.id is null then raise exception '글을 찾을 수 없어요'; end if;
   if p.member_id <> m.id and m.role <> 'coach' then raise exception '본인 글만 지울 수 있어요'; end if;
   delete from posts where id = p.id;
+  if p.workout ? 'parts' then perform _recount_day(p.member_id, p.work_date); end if;   -- 그날 합쳐 채운 매일 목표도 다시 센다
   return p.photos;
 end $$;
 
@@ -1002,7 +1104,7 @@ drop trigger if exists notifications_push on notifications;
 create trigger notifications_push after insert on notifications for each row execute function _push_out();
 
 -- 서버 설정 버전 (앱의 js/version.js SCHEMA_VERSION 과 같아야 한다). 낮으면 앱이 사범님께 이 파일을 다시 실행하라고 알려 준다.
-create or replace function schema_version() returns int language sql immutable as $$ select 26 $$;
+create or replace function schema_version() returns int language sql immutable as $$ select 27 $$;
 
 revoke all on all functions in schema public from public, anon;
 grant execute on all functions in schema public to authenticated;

@@ -69,6 +69,8 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
       id: p.id, text: p.text, challengeTag: p.challengeTag || null, createdAt: p.createdAt,
       workout: p.workout || null, workDate: p.workDate || null, late: !!p.workDate && p.workDate < todayKST(new Date(p.createdAt)),
       photos: p.photos.map(path => db.photos[path]).filter(Boolean),
+      photoPaths: p.photos.filter(path => db.photos[path]),   // 고칠 때 남길 사진을 고르는 데 쓴다(photos 와 같은 순서)
+      entryId: p.entryId || null,
       author: pub(author),
       cheers: db.cheers.filter(c => c.postId === p.id).length,
       cheered: !!me && db.cheers.some(c => c.postId === p.id && c.memberId === me.id),
@@ -118,7 +120,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
   };
   // 일반 운동 기록을 그날 진행 중인 내 챌린지에도 넣는다(같은 종목 · 맞는 세는 방식). 피드 글은 따로 만들지 않는다.
   // 누적형은 그 몫만큼, 매일형은 그날 일반 기록을 합쳐 하루 목표를 채웠을 때 완료로.
-  const addToChallenges = (db, me, post) => {
+  const addToChallenges = (db, me, post, tell = true) => {
     const parts = post.workout.parts;
     if (!parts?.length) return [];
     const d = post.workDate, out = [];
@@ -128,16 +130,57 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
       let n;
       if (ch.mode === 'daily') {
         if (dayDone(db, part, ch, d)) continue;
-        const todays = db.posts.filter(p => p.memberId === me.id && p.workDate === d && p.workout?.parts).reduce((t, p) => t + challengeShare(ch, p.workout.parts), 0);
+        const upTo = db.posts.indexOf(post);   // 이 기록까지(앞선 기록 + 이 기록)
+        const todays = db.posts.filter((p, i) => p.memberId === me.id && p.workDate === d && p.workout?.parts && (upTo < 0 || i <= upTo)).reduce((t, p) => t + challengeShare(ch, p.workout.parts), 0);
         if (todays < dailyAmount(ch)) continue;
         n = dailyAmount(ch);
       } else n = Math.min(challengeShare(ch, parts), MAX_ENTRY[ch.unit] ?? 1);
-      db.entries.push({ id: uid(), participationId: part.id, memberId: me.id, date: d, amount: n, memo: post.text.slice(0, 80), late: isLate(d, now()), createdAt: iso(), postId: post.id });
-      tellPartners(db, ch, me);
+      db.entries.push({ id: uid(), participationId: part.id, memberId: me.id, date: d, amount: n, memo: post.text.slice(0, 80), late: d < todayKST(new Date(post.createdAt)), createdAt: post.createdAt, postId: post.id });   // 다시 세도 기록한 때는 원래 기록 그대로
+      if (tell) tellPartners(db, ch, me);
       out.push({ title: String(ch.title || ch.exercise || '').slice(0, 60), amount: n, unit: ch.unit, daily: ch.mode === 'daily' });
     }
     return out;
   };
+  // 그날 그 사람의 일반 기록들이 챌린지에 넣은 몫을 처음부터 다시 센다(기록을 고치거나 지운 뒤). 두 번 더해지지 않는다.
+  const recountDay = (db, member, d) => {
+    if (!member || !d) return;
+    const posts = db.posts.filter(p => p.memberId === member.id && p.workDate === d && p.workout);
+    const ids = new Set(posts.map(p => p.id));
+    db.entries = db.entries.filter(e => !e.postId || !ids.has(e.postId));
+    for (const p of posts) {
+      delete p.workout.counted;
+      if (!p.workout.parts?.length) continue;
+      const cnt = addToChallenges(db, member, p, false);
+      if (cnt.length) p.workout.counted = cnt;
+    }
+  };
+  // 운동 기록 내용 검사 → workout (기록하기 · 고치기 공용)
+  const buildWorkout = ({ kind, unit = null, amount, intensity = 5, items = [], parts = null }) => {
+    const k = workoutKind(kind);
+    if (!k) fail('운동 종류를 골라 주세요');
+    const ps = normParts(parts);   // 종목별 기록(고른 순서대로, 최대 5개)
+    let u = REC_UNITS[k.key].includes(unit) ? unit : k.unit;   // 세부 종목에 맞춘 세는 방식(없거나 안 맞으면 종류 기본)
+    let n = u === 'km' ? Math.round(Number(amount) * 10) / 10 : Math.round(Number(amount));
+    if (ps.length) ({ unit: u, amount: n } = partsTotal(ps));
+    if (!(n > 0)) fail('숫자를 적어 주세요');
+    if (!ps.length && n > WORKOUT_MAX[u]) fail(`한 번에 기록할 수 있는 숫자를 넘었어요 (최대 ${WORKOUT_MAX[u]})`);
+    const lv = Number.isInteger(Number(intensity)) && intensity >= 1 && intensity <= 10 ? Number(intensity) : 5;
+    const w = { kind: k.key, amount: n, unit: u, intensity: lv };
+    const its = ps.length ? ps.map(x => x.name) : [...new Set((items || []).map(x => String(x).trim().slice(0, 30)).filter(Boolean))].slice(0, 8);
+    if (ps.length) w.parts = ps;
+    if (its.length) w.items = its;
+    return w;
+  };
+  const storePhotos = async (db, me, photos) => {
+    const paths = [];
+    for (const b of photos) {
+      const path = `${me.id}/${uid()}.jpg`;
+      db.photos[path] = await blobToDataUrl(b);
+      paths.push(path);
+    }
+    return paths;
+  };
+  const pinFails = (db, me) => (db.loginFails[me.nickname.toLowerCase()] ||= { failed: 0, lockedUntil: 0 });
 
   const api = {
     mode: 'demo',
@@ -215,9 +258,17 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
       async changePin(oldPin, newPin) {
         const db = load();
         const me = needMe(db);
-        if (me.pinHash !== await hash(oldPin)) fail('지금 PIN이 맞지 않아요');
+        const f = pinFails(db, me), t = now().getTime();   // 로그인처럼 틀린 횟수를 세서 잠근다
+        if (f.lockedUntil > t) fail('PIN을 여러 번 틀려서 잠겼어요. 10분쯤 뒤에 다시 해 주세요');
+        if (me.pinHash !== await hash(oldPin)) {
+          f.failed += 1;
+          if (f.failed >= LOCK_FAILS) { f.lockedUntil = t + LOCK_MS; f.failed = 0; save(db); fail('PIN을 여러 번 틀려서 잠겼어요. 10분쯤 뒤에 다시 해 주세요'); }
+          save(db);
+          fail('지금 PIN이 맞지 않아요');
+        }
         checkPin(newPin);
         me.pinHash = await hash(newPin);
+        delete db.loginFails[me.nickname.toLowerCase()];
         save(db);
       },
       async withdraw() {
@@ -334,6 +385,29 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         db.comments = db.comments.filter(c => !gone.has(c.postId));
         save(db);
       },
+      // 챌린지 기록 고치기(최근 7일 안의 내 기록): 숫자·메모. 커뮤니티 글도 같이 맞춘다. 매일형은 메모만.
+      async update(entryId, { amount, memo = '' }) {
+        const db = load();
+        const me = needApproved(db);
+        const e = db.entries.find(x => x.id === entryId);
+        if (!e || e.memberId !== me.id) fail('본인 기록만 고칠 수 있어요');
+        if (e.postId) fail('운동 기록에서 함께 더해진 몫이에요. 그 운동 기록을 고쳐 주세요');
+        if (!canRecordOn(e.date, now())) fail('최근 7일 안의 기록만 고칠 수 있어요');
+        const part = db.parts.find(p => p.id === e.participationId);
+        const ch = db.challenges.find(c => c.id === part?.challengeId);
+        let n = e.amount;
+        if (ch?.mode !== 'daily') {
+          n = Number(amount);
+          if (!(n > 0)) fail('숫자를 적어 주세요');
+          const cap = MAX_ENTRY[ch?.unit] ?? 1;
+          if (n > cap) fail(`한 번에 기록할 수 있는 숫자를 넘었어요 (최대 ${cap})`);
+        }
+        e.amount = n;
+        e.memo = String(memo || '').trim().slice(0, 80);
+        for (const p of db.posts.filter(x => x.entryId === e.id)) { p.text = e.memo; p.workout = { ...p.workout, amount: n }; }
+        save(db);
+        return e;
+      },
       async range({ from, to }) {
         const db = load();
         needMe(db);
@@ -363,32 +437,40 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
       async log({ kind, unit = null, amount, intensity = 5, memo = '', photos = [], date = null, items = [], parts = null }) {
         const db = load();
         const me = needApproved(db);
-        const k = workoutKind(kind);
-        if (!k) fail('운동 종류를 골라 주세요');
-        const ps = normParts(parts);   // 종목별 기록(고른 순서대로, 최대 5개)
-        let u = REC_UNITS[k.key].includes(unit) ? unit : k.unit;   // 세부 종목에 맞춘 세는 방식(없거나 안 맞으면 종류 기본)
-        let n = u === 'km' ? Math.round(Number(amount) * 10) / 10 : Math.round(Number(amount));
-        if (ps.length) ({ unit: u, amount: n } = partsTotal(ps));
-        if (!(n > 0)) fail('숫자를 적어 주세요');
-        if (!ps.length && n > WORKOUT_MAX[u]) fail(`한 번에 기록할 수 있는 숫자를 넘었어요 (최대 ${WORKOUT_MAX[u]})`);
+        const w = buildWorkout({ kind, unit, amount, intensity, items, parts });
         const d = date || todayKST(now());
         if (!canRecordOn(d, now())) fail('최근 7일까지만 기록할 수 있어요');
         if (photos.length > 4) fail('사진은 4장까지 올릴 수 있어요');
-        const paths = [];
-        for (const b of photos) {
-          const path = `${me.id}/${uid()}.jpg`;
-          db.photos[path] = await blobToDataUrl(b);
-          paths.push(path);
-        }
-        const lv = Number.isInteger(Number(intensity)) && intensity >= 1 && intensity <= 10 ? Number(intensity) : 5;
-        const p = { id: uid(), memberId: me.id, text: String(memo).trim().slice(0, 200), photos: paths, challengeTag: null, hidden: false, createdAt: iso(), workDate: d,
-          workout: { kind: k.key, amount: n, unit: u, intensity: lv } };
-        const its = ps.length ? ps.map(x => x.name) : [...new Set((items || []).map(x => String(x).trim().slice(0, 30)).filter(Boolean))].slice(0, 8);
-        if (ps.length) p.workout.parts = ps;
-        if (its.length) p.workout.items = its;
+        const paths = await storePhotos(db, me, photos);
+        const p = { id: uid(), memberId: me.id, text: String(memo).trim().slice(0, 200), photos: paths, challengeTag: null, hidden: false, createdAt: iso(), workDate: d, workout: w };
         db.posts.push(p);
         const counted = addToChallenges(db, me, p);
         if (counted.length) p.workout.counted = counted;
+        save(db);
+        return postView(db, p, me);
+      },
+      // 운동 기록 고치기: 같은 글(응원·댓글 그대로)에서 숫자·종목·날짜·사진·메모를 바꾸고 챌린지 몫을 다시 센다.
+      // keepPhotos: 남길 사진 경로(null 이면 그대로) · photos: 새로 더할 사진
+      async update(postId, { kind, unit = null, amount, intensity = 5, memo = '', keepPhotos = null, photos = [], date = null, items = [], parts = null }) {
+        const db = load();
+        const me = needApproved(db);
+        const p = db.posts.find(x => x.id === postId && !x.hidden);
+        if (!p) fail('글을 찾을 수 없어요');
+        if (p.memberId !== me.id) fail('본인 기록만 고칠 수 있어요');
+        if (!p.workout) fail('운동 기록이 아니에요');
+        if (p.workout.kind === 'challenge') fail('챌린지 기록은 챌린지 기록 고치기로 바꿔 주세요');
+        const od = p.workDate || todayKST(new Date(p.createdAt));
+        if (!canRecordOn(od, now())) fail('최근 7일 안의 기록만 고칠 수 있어요');
+        const d = date || od;
+        const w = buildWorkout({ kind, unit, amount, intensity, items, parts });
+        if (!canRecordOn(d, now())) fail('최근 7일까지만 기록할 수 있어요');
+        const keep = keepPhotos == null ? p.photos : p.photos.filter(x => keepPhotos.includes(x));
+        if (keep.length + photos.length > 4) fail('사진은 4장까지 올릴 수 있어요');
+        const added = await storePhotos(db, me, photos);
+        p.photos.filter(x => !keep.includes(x)).forEach(x => delete db.photos[x]);
+        Object.assign(p, { text: String(memo || '').trim().slice(0, 200), photos: [...keep, ...added], workout: w, workDate: d });
+        recountDay(db, me, od);
+        if (d !== od) recountDay(db, me, d);
         save(db);
         return postView(db, p, me);
       },
@@ -541,6 +623,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         p.photos.forEach(path => delete db.photos[path]);
         db.posts = db.posts.filter(x => x.id !== postId);
         db.entries = db.entries.filter(e => e.postId !== postId);   // 일반 기록에서 챌린지에 넣은 몫도 같이 뺀다
+        if (p.workout?.parts) recountDay(db, db.members.find(m => m.id === p.memberId), p.workDate);   // 그날 합쳐 채운 매일 목표도 다시 센다
         db.cheers = db.cheers.filter(c => c.postId !== postId);
         db.comments = db.comments.filter(c => c.postId !== postId);
         save(db);

@@ -167,7 +167,8 @@ test('review: NULL pin never logs in or changes PIN; NULL join code rejected', a
   const r = await rpc(U.stranger, 'login', { nickname: '관장님', pin: null }).catch(e => ({ error: e.message }));
   assert.ok(r.error, 'NULL pin must not log in');
   assert.equal(await rpc(U.stranger, 'me'), null);
-  await rejects(rpc(U.coach, 'change_pin', { old_pin: null, new_pin: '9999' }), /맞지 않아요/);
+  assert.match((await rpc(U.coach, 'update_pin', { old_pin: null, new_pin: '9999' })).error, /맞지 않아요/);
+  await db.exec(`delete from auth_fails`);
   assert.match((await rpc(U.stranger, 'register', { join_code: null, nickname: '널코드', pin: '1234', grade: '고1', cls: '일반', rank: '흰띠' })).error, /가입 코드/);
 });
 
@@ -325,7 +326,7 @@ test('review2: changing a PIN logs out other phones; a coach reset logs out all 
   const id = await approvedMember(V(21), '폰두개');
   await rpc(V(22), 'login', { nickname: '폰두개', pin: '2468' });
   assert.equal((await rpc(V(22), 'me')).nickname, '폰두개');
-  await rpc(V(21), 'change_pin', { old_pin: '2468', new_pin: '1357' });
+  assert.equal((await rpc(V(21), 'update_pin', { old_pin: '2468', new_pin: '1357' })).error, undefined);
   assert.equal(await rpc(V(22), 'me'), null);
   assert.equal((await rpc(V(21), 'me')).nickname, '폰두개');
   await rpc(U.coach, 'admin_reset_pin', { member_id: id, new_pin: '8642' });
@@ -648,4 +649,109 @@ test('log_workout also adds to my running challenges of the same exercise; delet
   await rpc(U.coach, 'remove_post', { post_id: p.id });
   assert.equal(await sum(tot.id), 0);
   for (const x of [q, r]) await rpc(U.coach, 'remove_post', { post_id: x.id });
+});
+
+// ───────── Phase 1: 기록 고치기 · PIN 변경 잠금 · 빈 숫자
+const today0 = async (n = 0) => (await as(U.coach, `select (kst_today() + ${n})::text as d`))[0].d;
+const chSum = async id => Number((await as(U.coach, 'select coalesce(sum(e.amount), 0) as s from entries e join participations p on p.id = e.participation_id where p.challenge_id = $1', [id]))[0].s);
+
+test('update_workout fixes a record in place: same post, cheers and comments stay, challenge totals recounted without doubling', async () => {
+  const tot = await rpc(U.coach, 'create_challenge', { ch: { title: '버피 1000', exercise: '버피', unit: 'reps', mode: 'total', target: 1000, days: 10 } });
+  const day = await rpc(U.coach, 'create_challenge', { ch: { title: '매일 박스점프', exercise: '박스점프', unit: 'reps', mode: 'daily', perSet: 100, sets: 1, days: 10 } });
+  await db.exec(`update participations set start_date = kst_today() - 3 where challenge_id in ('${tot.id}', '${day.id}')`);   // 어제로 옮겨도 기간 안
+  const p = await rpc(U.coach, 'log_workout', { p_kind: 'fitness', p_amount: 1, p_memo: '처음', p_parts: JSON.stringify([{ name: '버피', unit: 'reps', amount: 10, sets: 3 }]) });
+  assert.equal(await chSum(tot.id), 30);
+  await rpc(U.kid, 'cheer', { post_id: p.id, turn_on: true });
+  await rpc(U.kid, 'add_comment', { post_id: p.id, p_text: '멋져요' });
+  const fix = { p_post_id: p.id, p_kind: 'fitness', p_amount: 1, p_memo: '고침', p_parts: JSON.stringify([{ name: '버피', unit: 'reps', amount: 20, sets: 3 }, { name: '박스점프', unit: 'reps', amount: 100 }]) };
+  const u = await rpc(U.coach, 'update_workout', fix);
+  assert.equal(u.id, p.id);
+  assert.equal(u.text, '고침');
+  assert.deepEqual(u.workout.parts.map(x => x.name), ['버피', '박스점프']);
+  assert.deepEqual(u.workout.counted.map(c => [c.title, Number(c.amount)]), [['버피 1000', 60], ['매일 박스점프', 100]]);
+  assert.equal(await chSum(tot.id), 60);
+  assert.equal(await chSum(day.id), 100);
+  await rpc(U.coach, 'update_workout', fix);   // 같은 내용으로 또 고쳐도 두 번 더해지지 않는다
+  assert.equal(await chSum(tot.id), 60);
+  assert.equal(await chSum(day.id), 100);
+  assert.equal((await as(U.coach, 'select count(*)::int as n from cheers where post_id = $1', [p.id]))[0].n, 1);
+  assert.equal((await as(U.coach, 'select count(*)::int as n from comments where post_id = $1', [p.id]))[0].n, 1);
+  const v = await rpc(U.coach, 'update_workout', { ...fix, p_parts: JSON.stringify([{ name: '버피', unit: 'reps', amount: 5 }]) });
+  assert.equal(await chSum(tot.id), 5);
+  assert.equal(await chSum(day.id), 0);   // 박스점프를 뺐으니 매일 완료도 빠진다
+  assert.equal(v.workout.counted.length, 1);
+  // 두 기록을 합쳐 매일 목표를 채운 날: 앞 기록을 줄이면 완료가 빠진다(뒤 기록에 붙어 있어도)
+  const q1 = await rpc(U.coach, 'log_workout', { p_kind: 'fitness', p_amount: 1, p_parts: JSON.stringify([{ name: '박스점프', unit: 'reps', amount: 60 }]) });
+  const q2 = await rpc(U.coach, 'log_workout', { p_kind: 'fitness', p_amount: 1, p_parts: JSON.stringify([{ name: '박스점프', unit: 'reps', amount: 40 }]) });
+  assert.equal(await chSum(day.id), 100);
+  await rpc(U.coach, 'update_workout', { p_post_id: q1.id, p_kind: 'fitness', p_amount: 1, p_parts: JSON.stringify([{ name: '박스점프', unit: 'reps', amount: 10 }]) });
+  assert.equal(await chSum(day.id), 0);
+  // 날짜를 바꾸면 그 날로 옮겨 간다 · 사진을 안 보내면 그대로, 보내면 바뀌고 빠진 사진을 알려 준다
+  const [{ id: cid }] = await as(U.coach, `select id from members where nickname = '관장님'`);
+  await db.exec(`update posts set photos = '{"${cid}/a.jpg","${cid}/b.jpg"}' where id = '${p.id}'`);
+  const y = await today0(-1);
+  const w = await rpc(U.coach, 'update_workout', { ...fix, p_date: y });
+  assert.equal(w.work_date, y);
+  assert.deepEqual(w.photos, [`${cid}/a.jpg`, `${cid}/b.jpg`]);
+  assert.equal((await as(U.coach, 'select count(*)::int as n from entries where post_id = $1 and date = $2', [p.id, y]))[0].n, 2);
+  const w2 = await rpc(U.coach, 'update_workout', { ...fix, p_photos: [`${cid}/a.jpg`] });
+  assert.deepEqual(w2.photos, [`${cid}/a.jpg`]);
+  assert.deepEqual(w2.removed_photos, [`${cid}/b.jpg`]);
+  await rejects(rpc(U.coach, 'update_workout', { ...fix, p_photos: ['someone-else/x.jpg'] }), /사진 경로/);
+  // 지우면 그날 합산도 다시 센다
+  await rpc(U.coach, 'remove_post', { post_id: q2.id });
+  for (const x of [p, q1]) await rpc(U.coach, 'remove_post', { post_id: x.id });
+  assert.equal(await chSum(tot.id), 0);
+  assert.equal(await chSum(day.id), 0);
+});
+
+test('only my own records from the last 7 days can be fixed; challenge entries are fixed with update_entry', async () => {
+  const p = await rpc(U.coach, 'log_workout', { p_kind: 'kick', p_amount: 30 });
+  const fix = { p_post_id: p.id, p_kind: 'kick', p_amount: 50 };
+  await rejects(rpc(U.kid, 'update_workout', fix), /본인/);
+  assert.equal(Number((await rpc(U.coach, 'update_workout', fix)).workout.amount), 50);
+  await db.exec(`update posts set work_date = kst_today() - 7 where id = '${p.id}'`);
+  await rejects(rpc(U.coach, 'update_workout', fix), /7일/);
+  await rpc(U.coach, 'remove_post', { post_id: p.id });
+
+  const ch = await rpc(U.coach, 'create_challenge', { ch: { title: '앞차기 500', exercise: '앞차기', unit: 'reps', mode: 'total', target: 500, days: 10 } });
+  const [part] = await as(U.coach, `select p.id from participations p where p.challenge_id = $1`, [ch.id]);
+  const e = await rpc(U.coach, 'add_entry', { part_id: part.id, d: await today0(), amount: 50, memo: '처음' });
+  const [post] = await as(U.coach, 'select id from posts where entry_id = $1', [e.id]);
+  await rejects(rpc(U.coach, 'update_workout', { p_post_id: post.id, p_kind: 'kick', p_amount: 1 }), /챌린지/);
+  await rejects(rpc(U.kid, 'update_entry', { p_entry_id: e.id, p_amount: 80 }), /본인/);
+  await rejects(rpc(U.coach, 'update_entry', { p_entry_id: e.id, p_amount: 0 }), /숫자/);
+  const e2 = await rpc(U.coach, 'update_entry', { p_entry_id: e.id, p_amount: 80, p_memo: '고침' });
+  assert.equal(Number(e2.amount), 80);
+  const [pp] = await as(U.coach, 'select text, workout from posts where entry_id = $1', [e.id]);
+  assert.equal(pp.text, '고침');
+  assert.equal(Number(pp.workout.amount), 80);
+  assert.equal(await chSum(ch.id), 80);
+  await db.exec(`update entries set date = kst_today() - 7 where id = '${e.id}'`);
+  await rejects(rpc(U.coach, 'update_entry', { p_entry_id: e.id, p_amount: 70 }), /7일/);
+  // 일반 기록에서 저절로 더해진 몫은 그 운동 기록에서 고친다
+  const w = await rpc(U.coach, 'log_workout', { p_kind: 'kick', p_amount: 1, p_parts: JSON.stringify([{ name: '앞차기', unit: 'reps', amount: 10 }]) });
+  const [auto] = await as(U.coach, 'select id from entries where post_id = $1', [w.id]);
+  await rejects(rpc(U.coach, 'update_entry', { p_entry_id: auto.id, p_amount: 20 }), /운동 기록/);
+  await rpc(U.coach, 'remove_post', { post_id: w.id });
+});
+
+test('update_pin: wrong old PINs lock it like login does (no brute force from an unlocked phone)', async () => {
+  await approvedMember(V(60), '핀바꾸기');
+  await db.exec(`delete from auth_fails`);
+  for (let i = 0; i < 4; i++) assert.match((await rpc(V(60), 'update_pin', { old_pin: '0000', new_pin: '2222' })).error, /맞지 않아요/);
+  assert.match((await rpc(V(60), 'update_pin', { old_pin: '0000', new_pin: '2222' })).error, /잠겼어요/);
+  assert.match((await rpc(V(60), 'update_pin', { old_pin: '2468', new_pin: '2222' })).error, /잠겼어요/);   // 맞는 PIN도 잠긴 동안엔 안 된다
+  await db.exec(`delete from auth_fails`);
+  assert.equal((await rpc(V(60), 'update_pin', { old_pin: '2468', new_pin: '2222' })).ok, true);
+  assert.equal((await rpc(V(60), 'update_pin', { old_pin: '2222', new_pin: '2468' })).ok, true);
+  await rejects(rpc(V(60), 'change_pin', { old_pin: '2468', new_pin: '2222' }), /does not exist|function/);   // 잠금 없는 예전 함수는 없앴다
+});
+
+test('create_challenge: empty or broken numbers give a Korean message, not a database error', async () => {
+  await rejects(rpc(U.coach, 'create_challenge', { ch: { exercise: '스쿼트', unit: 'reps', mode: 'total', target: '', days: 7 } }), /목표 숫자/);
+  await rejects(rpc(U.coach, 'create_challenge', { ch: { exercise: '스쿼트', unit: 'reps', mode: 'daily', perSet: ' ', sets: '', days: 7 } }), /목표를/);
+  await rejects(rpc(U.coach, 'create_challenge', { ch: { exercise: '스쿼트', unit: 'reps', mode: 'total', target: 'abc', days: 7 } }), /목표 숫자/);
+  const ok = await rpc(U.coach, 'create_challenge', { ch: { exercise: '스쿼트', unit: 'reps', mode: 'daily', perSet: '20', sets: '', days: 7 } });
+  assert.equal(Number(ok.per_set), 20);
 });

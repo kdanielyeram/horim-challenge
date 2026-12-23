@@ -1,10 +1,10 @@
-// 기록 탭: 내 다이어리 달력 · 이번 달 숫자 · 날짜별 내 기록(당일 취소) · 지난 날 기록
+// 기록 탭: 내 다이어리 달력 · 이번 달 숫자 · 날짜별 내 기록(당일 취소 · 7일 안 고치기) · 지난 날 기록
 import { api } from '../data/api.js';
 import { router } from '../ui/router.js';
 import { sheet, toast, confirm, countUp, stagger } from '../ui/motion.js';
 import { esc, on, header, emptyState } from '../ui/dom.js';
 import { todayKST, monthRange, monthGrid, labelOf, timeKST, canRecordOn } from '../core/dates.js';
-import { goalText, fmtAmount } from '../core/catalog.js';
+import { goalText, fmtAmount, workoutKind, workoutSummary } from '../core/catalog.js';
 import { leaderboard, streakOf, activeDatesByMember, seedFor } from '../core/scoring.js';
 import { state } from '../state.js';
 import { bus, isActiveOn, doneOn, catIcon, openRecord } from './shared.js';
@@ -76,14 +76,36 @@ export function registerRecord() {
         const chOf = e => mine.find(x => x.part.id === e.participationId)?.ch;
         body.innerHTML = `${es.length ? es.map(e => {
           const ch = chOf(e);
-          const canUndo = e.createdAt && labelOf(e.createdAt.slice(0, 10)) && todayKST(new Date(e.createdAt)) === t;
+          const canUndo = !e.postId && e.createdAt && labelOf(e.createdAt.slice(0, 10)) && todayKST(new Date(e.createdAt)) === t;
+          const fix = canRecordOn(day) ? (e.postId ? `data-fixp="${e.postId}"` : `data-fixe="${e.id}"`) : '';
           return `<div class="list-item"><span style="font-size:22px">${catIcon(ch)}</span><div class="grow"><p style="font-weight:700">${esc(goalText(ch))}</p>
             <p class="tiny muted">${ch.mode === 'daily' ? '하루 목표 완료' : fmtAmount(ch.unit, e.amount)} · ${timeKST(e.createdAt)}에 기록${e.late ? ' · 나중에 기록함' : ''}</p>${e.memo ? `<p class="small">“${esc(e.memo)}”</p>` : ''}</div>
-            ${canUndo ? `<button class="btn ghost small" data-undo="${e.id}">취소</button>` : ''}</div>`;
-        }).join('') : '<p class="muted" style="text-align:center;padding:18px 0">이 날은 기록이 없어요.</p>'}
+            <div style="display:flex;flex-direction:column;gap:6px">${fix ? `<button class="btn ghost small" ${fix}>수정</button>` : ''}${canUndo ? `<button class="btn ghost small" data-undo="${e.id}">취소</button>` : ''}</div></div>`;
+        }).join('') : '<p class="muted day-empty" style="text-align:center;padding:18px 0">이 날은 챌린지 기록이 없어요.</p>'}
+          <div class="day-works"></div>
           ${canRecordOn(day) ? `<button class="btn primary block" data-act="add" style="margin-top:14px">${day === t ? '오늘 기록 추가' : '이 날 기록 남기기'}</button>` : day < t ? '<p class="tiny faint" style="text-align:center;margin-top:12px">기록은 최근 7일까지만 남길 수 있어요.</p>' : ''}`;
         const s = sheet({ title: `${labelOf(day)}${labelOf(day).length <= 2 ? ` · ${Number(day.slice(5, 7))}/${Number(day.slice(8))}` : ''}`, content: body });
         on(body, '[data-act=add]', 'click', () => { s.close(); setTimeout(() => openRecord({ date: day }), 260); });
+        // 고치기: 챌린지 기록은 그 기록을, 운동 기록에서 더해진 몫은 그 운동 기록을 연다
+        const reopen = opts => { s.close(); setTimeout(() => openRecord(opts), 260); };
+        on(body, '[data-fixe]', 'click', (e, b) => reopen({ editEntry: { id: b.dataset.fixe } }));
+        on(body, '[data-fixp]', 'click', async (e, b) => {
+          try { reopen({ editPost: await api.posts.get(b.dataset.fixp) }); } catch (er) { toast(er.message); }
+        });
+        // 이 날 남긴 내 운동 기록(챌린지 기록 말고): 7일 안이면 고치기
+        api.posts.byMember(state.me.id, { limit: 60 }).then(list => {
+          const works = list.filter(p => p.workDate === day && p.workout && p.workout.kind !== 'challenge');
+          const box = body.querySelector('.day-works');
+          if (!works.length || !box) return;
+          body.querySelector('.day-empty')?.remove();
+          box.innerHTML = `<p class="tiny faint" style="margin:12px 0 2px">운동 기록</p>${works.map(p => {
+            const k = workoutKind(p.workout.kind);
+            return `<div class="list-item"><span style="font-size:22px">${k?.icon || '💪'}</span><div class="grow"><p style="font-weight:700">${esc(k?.label || '운동')}</p>
+              <p class="tiny muted">${esc(workoutSummary(p.workout))} · ${timeKST(p.createdAt)}에 기록</p>${p.text ? `<p class="small">“${esc(p.text)}”</p>` : ''}</div>
+              ${canRecordOn(day) ? `<button class="btn ghost small" data-fixw="${p.id}">수정</button>` : ''}</div>`;
+          }).join('')}`;
+          on(box, '[data-fixw]', 'click', (e, b) => reopen({ editPost: works.find(p => p.id === b.dataset.fixw) }));
+        }).catch(() => {});
         on(body, '[data-undo]', 'click', async (e, b) => {
           if (!(await confirm({ title: '이 기록을 취소할까요?', ok: '기록 취소', danger: true }))) return;
           try { await api.entries.remove(b.dataset.undo); toast('기록을 취소했어요'); s.close(); refresh(); } catch (er) { toast(er.message); }

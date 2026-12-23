@@ -71,6 +71,28 @@ window.__tour = async function tour({ coach = true } = {}) {
   await visit('settings', ['개인정보']);
   await visit('settings', ['홈 화면에 앱으로']);
 
+  // 기록 고치기: 내 기록을 하나 남기고 커뮤니티 ⋯ → 기록 수정하기, 기록 탭 오늘 → 수정
+  {
+    const { api } = await import('/js/data/api.js');
+    const { changed } = await import('/js/screens/shared.js');
+    await api.workouts.log({ kind: 'kick', amount: 10, parts: [{ name: '돌려차기', unit: 'reps', amount: 10 }] });
+    changed(); await w(600);
+    await visit('community', ['더보기', '기록 수정하기']);
+    if (sheetOpen()) { document.querySelector('#sheet-root .sheet-x')?.click(); await w(400); }
+    await tab('record');
+    const today = document.querySelector('#screen-root .cal-day.today');
+    if (!today) issues.push('[기록 > 오늘] 오늘 칸을 못 찾음');
+    else {
+      await tap(today); await w(1200);
+      await check('기록 > 오늘');
+      const fix = find('수정');
+      if (!fix) issues.push('[기록 > 오늘] 수정 버튼을 못 찾음');
+      else { await tap(fix); await w(900); await check('기록 > 오늘 > 수정'); }
+      await back();
+      if (sheetOpen()) { issues.push('[기록 > 오늘 > 수정] 뒤로 가기로 팝업이 안 닫힘'); document.querySelector('#sheet-root .sheet-x')?.click(); await w(400); }
+    }
+  }
+
   // 뒤로 가기: 다른 탭 → 홈 → 종료 안내
   await tab('record');
   await back();

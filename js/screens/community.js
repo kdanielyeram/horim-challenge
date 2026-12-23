@@ -1,4 +1,4 @@
-// 커뮤니티: 사진 인증 + 운동 기록 피드(기록하기·챌린지 완료가 저절로 올라옴) · 메모 고치기 · 글 상세(댓글) · 사진 모아보기 · 알림
+// 커뮤니티: 사진 인증 + 운동 기록 피드(기록하기·챌린지 완료가 저절로 올라옴) · 기록 고치기 · 글 상세(댓글) · 사진 모아보기 · 알림
 import { DIVISIONS, workoutKind, workoutSummary, partText, fmtAmount } from '../core/catalog.js';
 import { api } from '../data/api.js';
 import { router } from '../ui/router.js';
@@ -7,7 +7,7 @@ import { esc, on, avatar, header, emptyState, el as h, profileLink } from '../ui
 import { draft } from '../ui/draft.js';
 import { prepare, readable, MAX_PHOTOS } from '../ui/image.js';
 import { cropImage } from '../ui/cropper.js';
-import { relTime } from '../core/dates.js';
+import { relTime, canRecordOn } from '../core/dates.js';
 import { state, isCoach } from '../state.js';
 // 홈 화면과 똑같은 알림 아이콘(선 아이콘 + 안 읽은 알림 빨간 점)
 const BELL = '<button class="icon-btn top-ic" data-act="notifs" aria-label="알림"><svg viewBox="0 0 24 24"><path d="M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></svg><span class="badge-dot nf-dot hidden"></span></button>';
@@ -107,16 +107,24 @@ function bindPostList(root, getPosts, refresh) {
   });
 }
 
+// 최근 7일 안의 내 운동 기록·챌린지 기록은 내용까지 고칠 수 있다(그보다 오래된 건 메모만)
+export const canFixRecord = p => !!(p?.mine && p.workout && p.workDate && canRecordOn(p.workDate) && (p.workout.kind !== 'challenge' || p.entryId));
+export function fixRecord(p) {
+  return p.workout.kind === 'challenge' ? openRecord({ editEntry: { id: p.entryId } }) : openRecord({ editPost: p });
+}
+
 function postMenu(p, refresh) {
   const body = document.createElement('div');
+  const fix = canFixRecord(p);
   body.innerHTML = `<div class="list">
-    ${p.mine ? '<button class="menu-item plain" data-m="edit">✏️ 메모 고치기</button><button class="menu-item plain danger" data-m="del">🗑 지우기</button>' : '<button class="menu-item plain" data-m="report">🚩 신고하기</button>'}
+    ${p.mine ? `<button class="menu-item plain" data-m="${fix ? 'fix' : 'edit'}">${fix ? '✏️ 기록 수정하기' : '✏️ 메모 고치기'}</button><button class="menu-item plain danger" data-m="del">🗑 지우기</button>` : '<button class="menu-item plain" data-m="report">🚩 신고하기</button>'}
     ${isCoach() && !p.mine ? '<button class="menu-item plain danger" data-m="hide">🙈 사범 권한으로 숨기기</button>' : ''}</div>`;
   const s = sheet({ content: body });
   on(body, '[data-m]', 'click', async (e, b) => {
     const m = b.dataset.m;
     s.close();
     try {
+      if (m === 'fix') setTimeout(() => fixRecord(p), 260);   // 메뉴가 내려간 뒤 연다
       if (m === 'edit') router.go('compose', { editId: p.id, text: p.text });
       if (m === 'del' && await confirm({ title: '이 글을 지울까요?', body: '사진과 댓글도 함께 지워져요.', ok: '지우기', danger: true })) { await api.posts.remove(p.id); toast('지웠어요'); changed(); refresh?.(); }
       if (m === 'report' && await confirm({ title: '이 글을 신고할까요?', body: '사범님이 확인해요.', ok: '신고' })) { await api.posts.report(p.id); toast('신고했어요. 고마워요'); }

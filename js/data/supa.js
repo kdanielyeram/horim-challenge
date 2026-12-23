@@ -27,7 +27,7 @@ const chal = r => r && ({
   days: r.days, endDate: r.end_date, createdAt: r.created_at,
 });
 const part = r => r && ({ id: r.id, challengeId: r.challenge_id, memberId: r.member_id, status: r.status, startDate: r.start_date, invitedBy: r.invited_by });
-const entry = r => r && ({ id: r.id, participationId: r.participation_id, memberId: r.member_id, date: r.date, amount: Number(r.amount), memo: r.memo, late: r.late, createdAt: r.created_at });
+const entry = r => r && ({ id: r.id, participationId: r.participation_id, memberId: r.member_id, date: r.date, amount: Number(r.amount), memo: r.memo, late: r.late, createdAt: r.created_at, postId: r.post_id || null });
 
 export async function createSupa({ url, key, client } = {}) {
   const sb = client || (await loadClientLib()).createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true } });
@@ -104,6 +104,8 @@ export async function createSupa({ url, key, client } = {}) {
       id: p.id, text: p.text, challengeTag: p.challenge_tag || null, createdAt: p.created_at,
       workout: p.workout || null, workDate: p.work_date || null, late: !!p.work_date && p.work_date < todayKST(new Date(p.created_at)),
       photos: (p.photos || []).map(x => urls.get(x)).filter(Boolean),
+      photoPaths: (p.photos || []).filter(x => urls.get(x)),   // 고칠 때 남길 사진을 고르는 데 쓴다(photos 와 같은 순서)
+      entryId: p.entry_id || null,
       author: members.get(p.member_id),
       cheers: (p.cheers || []).length,
       cheered: (p.cheers || []).some(c => c.member_id === mid),
@@ -171,6 +173,20 @@ export async function createSupa({ url, key, client } = {}) {
           throw e;
         }
       },
+      // 운동 기록 고치기. keepPhotos: 남길 사진 경로(null 이면 그대로) · photos: 새로 더할 사진
+      async update(postId, { kind, unit, amount, intensity = 5, memo = '', keepPhotos = null, photos = [], date = null, items = [], parts = null }) {
+        const paths = await upload(photos);
+        try {
+          const keep = keepPhotos == null && !paths.length ? null : [...(keepPhotos || []), ...paths];
+          const r = await call('update_workout', { p_post_id: postId, p_kind: kind, p_unit: unit || null, p_amount: Number(amount), p_intensity: Number(intensity),
+            p_memo: memo, p_photos: keep, p_date: date, p_items: items, p_parts: parts?.length ? parts : null });
+          if (r?.removed_photos?.length) await removePhotos(r.removed_photos).catch(() => {});
+          return api.posts.get(postId);
+        } catch (e) {
+          await removePhotos(paths).catch(() => {});
+          throw e;
+        }
+      },
       async today() {
         const t = todayKST();
         const [list, members] = await Promise.all([allRows(() => sb.from('posts').select('member_id').eq('work_date', t)), memberMap()]);
@@ -214,7 +230,13 @@ export async function createSupa({ url, key, client } = {}) {
         meCache = (await withFaces([mem(await call('update_profile', { p_nickname: nickname ?? null, p_grade: grade ?? null, p_cls: cls ?? null, p_rank: rank ?? null }))]))[0];
         return meCache;
       },
-      changePin: (oldPin, newPin) => call('change_pin', { old_pin: String(oldPin), new_pin: String(newPin) }),
+      // PIN 바꾸기: 틀리면 로그인처럼 잠긴다(서버가 {error}로 알려 줌). 서버를 아직 안 올렸으면 예전 함수로.
+      async changePin(oldPin, newPin) {
+        const args = { old_pin: String(oldPin), new_pin: String(newPin) };
+        let r;
+        try { r = await call('update_pin', args); } catch (e) { if (!e.oldServer) throw e; return call('change_pin', args); }
+        if (r?.error) fail(r.error);
+      },
       async withdraw() {
         await clearFolder(await myId());
         await call('withdraw');
@@ -268,6 +290,7 @@ export async function createSupa({ url, key, client } = {}) {
         return entry(await call('add_entry', { part_id: partId, d: date, amount: Number(amount), memo }));
       },
       remove: entryId => call('remove_entry', { entry_id: entryId }),
+      async update(entryId, { amount, memo = '' }) { return entry(await call('update_entry', { p_entry_id: entryId, p_amount: Number(amount), p_memo: memo })); },
       // 챌린지는 최대 100일이라 from 100일 전부터면 점수가 정확하다. 그 전의 연속 기록은 서버가 센 seeds 로 이어 센다.
       async range({ from, to }) {
         const day = n => new Date(Date.parse(`${from}T00:00:00Z`) + n * 86400e3).toISOString().slice(0, 10);

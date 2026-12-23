@@ -628,3 +628,77 @@ test('a regular workout record also adds to my running challenge of the same exe
   mine = await api.challenges.myParticipations();
   assert.equal(mine.find(x => x.ch.exercise === '푸시업').entries.length, 0);
 });
+
+// ───────── Phase 1: 기록 고치기 · PIN 변경 잠금
+test('demo: fixing a workout record keeps cheers/comments and recounts challenges without doubling', async () => {
+  const { api } = await setup();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  await api.challenges.create({ title: '버피 1000', category: 'body', exercise: '버피', unit: 'reps', mode: 'total', target: 1000, days: 7, endDate: '2099-01-01' }, { startOption: 'today' });
+  await api.challenges.create({ ...daily, title: '매일 줄넘기', exercise: '줄넘기', perSet: 100, sets: 1 }, { startOption: 'today' });
+  const sumOf = async ex => (await api.challenges.myParticipations()).find(x => x.ch.exercise === ex).entries.reduce((t, e) => t + e.amount, 0);
+  const p = await api.workouts.log({ kind: 'fitness', amount: 1, memo: '처음', parts: [{ name: '버피', unit: 'reps', amount: 10, sets: 3 }] });
+  await api.posts.cheer(p.id, true);
+  await api.posts.comment(p.id, '좋아요');
+  const fix = { kind: 'fitness', amount: 1, memo: '고침', parts: [{ name: '버피', unit: 'reps', amount: 20, sets: 3 }, { name: '줄넘기', unit: 'reps', amount: 100 }] };
+  const u = await api.workouts.update(p.id, fix);
+  assert.equal(u.id, p.id);
+  assert.equal(u.text, '고침');
+  assert.equal(u.cheers, 1);
+  assert.equal(u.comments, 1);
+  assert.deepEqual(u.workout.counted.map(c => [c.title, c.amount]), [['버피 1000', 60], ['매일 줄넘기', 100]]);
+  await api.workouts.update(p.id, fix);   // 또 고쳐도 두 번 더해지지 않는다
+  assert.equal(await sumOf('버피'), 60);
+  assert.equal(await sumOf('줄넘기'), 100);
+  await api.workouts.update(p.id, { ...fix, parts: [{ name: '버피', unit: 'reps', amount: 5 }] });
+  assert.equal(await sumOf('버피'), 5);
+  assert.equal(await sumOf('줄넘기'), 0);
+  // 두 기록을 합쳐 채운 매일 목표: 앞 기록을 줄이면 완료가 빠진다
+  const q1 = await api.workouts.log({ kind: 'fitness', amount: 1, parts: [{ name: '줄넘기', unit: 'reps', amount: 60 }] });
+  const q2 = await api.workouts.log({ kind: 'fitness', amount: 1, parts: [{ name: '줄넘기', unit: 'reps', amount: 40 }] });
+  assert.equal(await sumOf('줄넘기'), 100);
+  await api.workouts.update(q1.id, { kind: 'fitness', amount: 1, parts: [{ name: '줄넘기', unit: 'reps', amount: 10 }] });
+  assert.equal(await sumOf('줄넘기'), 0);
+  await api.posts.remove(q2.id);
+  // 사진: 안 보내면 그대로, 남길 것만 보내면 나머지는 빠진다
+  const withPics = await api.workouts.log({ kind: 'kick', amount: 10, photos: [new Blob(['a'], { type: 'image/jpeg' }), new Blob(['b'], { type: 'image/jpeg' })] });
+  assert.equal(withPics.photoPaths.length, 2);
+  assert.equal((await api.workouts.update(withPics.id, { kind: 'kick', amount: 12 })).photos.length, 2);
+  const one = await api.workouts.update(withPics.id, { kind: 'kick', amount: 12, keepPhotos: [withPics.photoPaths[1]] });
+  assert.deepEqual(one.photoPaths, [withPics.photoPaths[1]]);
+});
+
+test('demo: only my own records from the last 7 days can be fixed; a challenge entry is fixed on its own', async () => {
+  const { api, now } = await setup();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  const p = await api.workouts.log({ kind: 'kick', amount: 30 });
+  await api.auth.logout();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  await assert.rejects(api.workouts.update(p.id, { kind: 'kick', amount: 50 }), /본인/);
+  await api.auth.logout();
+  await api.auth.login({ nickname: '관장님', pin: '1111' });
+  await api.challenges.create({ title: '앞차기 500', category: 'tkd', exercise: '앞차기', unit: 'reps', mode: 'total', target: 500, days: 30, endDate: '2099-01-01' }, { startOption: 'today' });
+  const x = (await api.challenges.myParticipations()).find(m => m.ch.exercise === '앞차기');
+  const e = await api.entries.add({ partId: x.part.id, date: '2026-12-20', amount: 50, memo: '처음' });
+  const cp = (await api.posts.feed()).find(f => f.entryId === e.id);
+  await assert.rejects(api.workouts.update(cp.id, { kind: 'kick', amount: 1 }), /챌린지/);
+  await assert.rejects(api.entries.update(e.id, { amount: 0 }), /숫자/);
+  const e2 = await api.entries.update(e.id, { amount: 80, memo: '고침' });
+  assert.equal(e2.amount, 80);
+  const cp2 = await api.posts.get(cp.id);
+  assert.equal(cp2.text, '고침');
+  assert.equal(cp2.workout.amount, 80);
+  const w = await api.workouts.log({ kind: 'kick', amount: 1, parts: [{ name: '앞차기', unit: 'reps', amount: 10 }] });
+  const auto = (await api.challenges.myParticipations()).find(m => m.ch.exercise === '앞차기').entries.find(z => z.postId === w.id);
+  await assert.rejects(api.entries.update(auto.id, { amount: 20 }), /운동 기록/);
+  now.adv(8 * 864e5);   // 8일 뒤
+  await assert.rejects(api.workouts.update(p.id, { kind: 'kick', amount: 50 }), /7일/);
+  await assert.rejects(api.entries.update(e.id, { amount: 70 }), /7일/);
+});
+
+test('demo: changing the PIN locks after repeated wrong old PINs', async () => {
+  const { api } = await setup();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  for (let i = 0; i < 4; i++) await assert.rejects(api.auth.changePin('0000', '3333'), /맞지 않아요/);
+  await assert.rejects(api.auth.changePin('0000', '3333'), /잠겼어요/);
+  await assert.rejects(api.auth.changePin('2222', '3333'), /잠겼어요/);
+});

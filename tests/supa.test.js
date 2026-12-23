@@ -67,7 +67,7 @@ test('entries.range maps rows to camelCase and keeps only active participations 
   const r = await api.entries.range({ from: '2026-12-01', to: '2026-12-31' });
   assert.equal(r.parts.length, 1);
   assert.deepEqual(r.parts[0], { id: 'p1', challengeId: 'c1', memberId: 'm1', status: 'active', startDate: '2026-12-10', invitedBy: null });
-  assert.deepEqual(r.entries[0], { id: 'e1', participationId: 'p1', memberId: 'm1', date: '2026-12-19', amount: 90, memo: '', late: true, createdAt: 't' });
+  assert.deepEqual(r.entries[0], { id: 'e1', participationId: 'p1', memberId: 'm1', date: '2026-12-19', amount: 90, memo: '', late: true, createdAt: 't', postId: null });
   assert.equal(r.challenges[0].perSet, 30);
   assert.equal(r.challenges[0].sets, 3);
   assert.equal(r.challenges[0].target, null);
@@ -260,4 +260,32 @@ test('recording still works on a server that does not know the counting method y
   await api.workouts.log({ kind: 'fitness', unit: 'reps', amount: 50, items: ['윗몸일으키기'], date: '2026-12-19' }).catch(() => {});
   assert.equal(seen.length, 2);
   assert.equal('p_unit' in seen[1], false);
+});
+
+test('fixing a record: kept + new photos go to update_workout, dropped photos are removed from storage', async () => {
+  const c = fakeClient({
+    members: [{ id: 'm1', nickname: '민준', grade: '고1', cls: '고등부', rank: '', role: 'member', status: 'approved', created_at: 't' }],
+    posts: [{ id: 'p', member_id: 'm1', text: '고침', photos: ['m1/a.jpg'], entry_id: null, challenge_tag: null, created_at: '2026-12-20T03:00:00Z', work_date: '2026-12-20',
+      workout: { kind: 'kick', amount: 50, unit: 'reps', intensity: 5 }, cheers: [{ member_id: 'm2' }], comments: [{ count: 2 }] }],
+  }, { me: () => ({ ...ME, id: 'm1' }), update_workout: () => ({ id: 'p', removed_photos: ['m1/b.jpg'] }) });
+  const api = await createSupa({ client: c });
+  const p = await api.workouts.update('p', { kind: 'kick', amount: 50, memo: '고침', keepPhotos: ['m1/a.jpg'], photos: [new Blob(['x'])] });
+  const call = c.calls.find(x => x.rpc === 'update_workout');
+  assert.equal(call.args.p_post_id, 'p');
+  assert.equal(call.args.p_photos.length, 2);
+  assert.equal(call.args.p_photos[0], 'm1/a.jpg');
+  assert.deepEqual(c.rec.removed, ['m1/b.jpg']);
+  assert.deepEqual(p.photoPaths, ['m1/a.jpg']);
+  assert.equal(p.cheers, 1);
+  // 사진을 건드리지 않으면 p_photos 는 null(그대로)
+  await api.workouts.update('p', { kind: 'kick', amount: 50 });
+  assert.equal(c.calls.filter(x => x.rpc === 'update_workout')[1].args.p_photos, null);
+});
+
+test('PIN change: a server error in the result is thrown; an old server still uses change_pin', async () => {
+  const api = await createSupa({ client: fakeClient({}, { me: () => ME, update_pin: () => ({ error: 'PIN을 여러 번 틀려서 잠겼어요' }) }) });
+  await assert.rejects(api.auth.changePin('0000', '1234'), /잠겼어요/);
+  const old = fakeClient({}, { me: () => ME, update_pin: () => { throw Object.assign(new Error('Could not find the function'), { code: 'PGRST202' }); }, change_pin: () => null });
+  await (await createSupa({ client: old })).auth.changePin('1111', '1234');
+  assert.ok(old.calls.some(x => x.rpc === 'change_pin'));
 });

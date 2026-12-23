@@ -74,9 +74,26 @@ const SET_MODE = 'horim:set-mode';   // 횟수만(one) / 세트 × 횟수(sets) 
 const modeWord = (m, unit) => (m === 'one' ? (unit === 'sec' ? '시간만' : '횟수만') : (unit === 'sec' ? '세트 × 시간' : '세트 × 횟수'));
 const modeChips = (cur, unit, attrs = '') => `<div class="rp-mode" role="radiogroup" aria-label="적는 방식">${['one', 'sets'].map(m => `<button class="${m === cur ? 'on' : ''}" role="radio" aria-checked="${m === cur}" data-sm="${m}" ${attrs}>${modeWord(m, unit)}</button>`).join('')}</div>`;
 const levelWord = n => (n <= 2 ? '가볍게' : n <= 4 ? '적당히' : n <= 6 ? '조금 힘들게' : n <= 8 ? '힘들게' : '한계까지');
-export async function openRecord({ partId = null, date = null } = {}) {
+// 고치던 내용(저장 전에 창을 닫았을 때): 같은 기록을 다시 열면 이어서 고친다(앱을 켜 둔 동안)
+const editDrafts = new Map();
+// 저장된 종목 한 줄 → 입력칸 값
+const partValue = x => {
+  const a = Number(x.amount) || 0, sets = Number(x.sets) || 1;
+  const v = { unit: x.unit, sm: sets > 1 ? 'sets' : 'one', sets: sets > 1 ? String(sets) : '' };
+  if (x.unit === 'sec') { v.mins = String(Math.floor(a / 60) || ''); v.secs = a % 60 ? String(a % 60) : ''; }
+  else if (x.unit === 'km') v.km = String(a);
+  else { v.reps = String(a); if (x.unit === 'kg') v.weight = String(x.weight ?? ''); }
+  return v;
+};
+// editPost: 고칠 운동 기록(커뮤니티 글) · editEntry: 고칠 챌린지 기록 { id }
+export async function openRecord({ partId = null, date = null, editPost = null, editEntry = null } = {}) {
   const all = await api.challenges.myParticipations();
   const choices = backfillChoices();
+  const editing = !!(editPost || editEntry);
+  const editKey = editPost ? `p:${editPost.id}` : editEntry ? `e:${editEntry.id}` : '';
+  const ex = editEntry ? all.find(a => a.entries.some(e => e.id === editEntry.id)) : null;   // 고칠 챌린지 기록이 속한 챌린지
+  const ee = ex?.entries.find(e => e.id === editEntry.id);
+  if (editEntry && !ee) { toast('이 챌린지 기록을 찾을 수 없어요'); return null; }
   let curDate = date && canRecordOn(date) ? date : choices[0].key;
   let curPart = partId;
   let kind = partId ? 'challenge' : (localStorage.getItem(LAST_KIND) || 'poomsae');
@@ -91,12 +108,34 @@ export async function openRecord({ partId = null, date = null } = {}) {
   let setMode = localStorage.getItem(SET_MODE) === 'sets' ? 'sets' : 'one';
   let cmode = setMode, cper = '', csets = '';   // 챌린지 기록: 횟수만 / 세트 × 횟수
   let memo = '';
-  const photos = [];   // { file, crop, blob, url }
+  const photos = [];   // { file, crop, blob, url } · 고칠 때 원래 사진은 { url, path, existing: true }
+  let keepItems = [];   // 예전 방식 기록(종목만 고르고 숫자는 하나)의 종목 이름: 고쳐도 그대로 둔다
+  if (editPost) {
+    const w = editPost.workout || {};
+    if (workoutKind(w.kind)) kind = w.kind;
+    curDate = editPost.workDate || curDate;
+    level = Number(w.intensity) || INTENSITY_MID;
+    memo = editPost.text || '';
+    if (w.parts?.length) { picked = w.parts.map(x => x.name); pv = Object.fromEntries(w.parts.map(x => [x.name, partValue(x)])); }
+    else {
+      keepItems = (w.items || []).slice();
+      unit = w.unit || null;
+      if (w.unit === 'sec') { mins = String(Math.floor(w.amount / 60) || ''); secs = w.amount % 60 ? String(w.amount % 60).padStart(2, '0') : ''; }
+      else amount = String(w.amount ?? '');
+    }
+    (editPost.photoPaths || []).forEach((path, i) => photos.push({ path, url: editPost.photos[i], existing: true }));
+  }
+  if (editEntry) {
+    kind = 'challenge'; curPart = ex.part.id; curDate = ee.date;
+    amount = ex.ch.mode === 'daily' ? '' : String(ee.amount); memo = ee.memo || ''; cmode = 'one';
+  }
+  const ed = editing ? editDrafts.get(editKey) : null;   // 저장 안 하고 닫았던 고치기
+  if (ed) ({ kind, curDate, amount, mins, secs, level, picked, unit, pv, cmode, cper, csets, memo } = ed);
 
   // 쓰던 기록 이어 쓰기: 팝업을 실수로 내리거나 앱이 꺼져도 적던 값·사진을 이 폰에 보관한다(3일까지)
   const RKEY = 'record';
   const saved = draft.get(RKEY);
-  let restored = !!saved && (!partId || saved.curPart === partId) && (!date || saved.curDate === date) && Date.now() - (saved.at || 0) < 3 * 864e5;
+  let restored = !editing && !!saved && (!partId || saved.curPart === partId) && (!date || saved.curDate === date) && Date.now() - (saved.at || 0) < 3 * 864e5;
   if (restored) {
     if (saved.kind === 'challenge' || workoutKind(saved.kind)) kind = saved.kind;
     if (saved.curPart) curPart = saved.curPart;
@@ -114,10 +153,11 @@ export async function openRecord({ partId = null, date = null } = {}) {
   const hasContent = () => !!(String(amount).trim() || String(cper).trim() || String(mins).trim() || String(secs).trim() || memo.trim() || picked.length || photos.length);
   const persist = () => {
     if (finished) return;
+    if (editing) { editDrafts.set(editKey, { kind, curDate, amount, mins, secs, level, picked, unit, pv, cmode, cper, csets, memo }); return; }
     if (hasContent()) draft.set(RKEY, { kind, curPart, curDate, amount, mins, secs, level, picked, unit, pv, cmode, cper, csets, memo, at: Date.now() });
     else if (touched) draft.clear(RKEY);   // 다 지웠으면 보관도 지운다(손대기 전엔 남의 보관을 건드리지 않는다)
   };
-  const savePhotos = () => { if (!finished) draft.putFiles(RKEY, photos.map(({ file, crop, blob }) => ({ file, crop, blob }))); };
+  const savePhotos = () => { if (!finished && !editing) draft.putFiles(RKEY, photos.map(({ file, crop, blob }) => ({ file, crop, blob }))); };
 
   // 세부 종목을 고르면: 고른 순서대로 종목마다 한 줄씩, 그 종목에 맞는 칸(횟수×세트 · 시간×세트 · 무게·횟수×세트 · 거리)
   const partRow = (name, i, myU) => {
@@ -179,20 +219,21 @@ export async function openRecord({ partId = null, date = null } = {}) {
   const body = document.createElement('div');
   body.className = 'rec';
   const paint = () => {
-    const avail = all.filter(x => isActiveOn(x.part, x.ch, curDate));
+    const avail = editEntry ? [ex] : all.filter(x => isActiveOn(x.part, x.ch, curDate));
     if (kind === 'challenge' && !avail.length && !partId) kind = 'poomsae';
     if (!avail.some(x => x.part.id === curPart)) curPart = avail[0]?.part.id || null;
     const x = avail.find(a => a.part.id === curPart);
-    const done = x && x.ch.mode === 'daily' && doneOn(x, curDate);
-    const tiles = [...(avail.length ? [{ key: 'challenge', icon: '🔥', label: '챌린지' }] : []), ...WORKOUT_KINDS];
+    const done = !editEntry && x && x.ch.mode === 'daily' && doneOn(x, curDate);
+    const tiles = [...(avail.length && !editPost ? [{ key: 'challenge', icon: '🔥', label: '챌린지' }] : []), ...WORKOUT_KINDS];
     body.innerHTML = `${restored ? '<div class="draft-bar"><span>📝 쓰던 기록을 불러왔어요</span><button class="link small" data-act="draft-new">새로 쓰기</button></div>' : ''}
+      ${editEntry ? `<p class="small muted rec-editing">✏️ ${esc(labelOf(curDate))} 챌린지 기록을 고쳐요</p>` : `
       <div class="chips scroll rec-dates" data-nodrag>${choices.map(c => `<button class="chip ${c.key === curDate ? 'on' : ''}" data-date="${c.key}">${c.label}</button>`).join('')}</div>
-      <div class="rec-kinds">${tiles.map(t => `<button class="rec-kind press ${t.key === kind ? 'on' : ''}" data-kind="${t.key}"><span class="em">${t.icon}</span>${t.label}</button>`).join('')}</div>
+      <div class="rec-kinds">${tiles.map(t => `<button class="rec-kind press ${t.key === kind ? 'on' : ''}" data-kind="${t.key}"><span class="em">${t.icon}</span>${t.label}</button>`).join('')}</div>`}
       ${kind === 'challenge' ? `
-        <div class="chips" style="margin-bottom:10px">${avail.map(a => `<button class="chip ${a.part.id === curPart ? 'on' : ''}" data-part="${a.part.id}">${catIcon(a.ch)} ${esc(a.ch.title || a.ch.exercise)}</button>`).join('')}</div>
+        ${editEntry ? '' : `<div class="chips" style="margin-bottom:10px">${avail.map(a => `<button class="chip ${a.part.id === curPart ? 'on' : ''}" data-part="${a.part.id}">${catIcon(a.ch)} ${esc(a.ch.title || a.ch.exercise)}</button>`).join('')}</div>`}
         ${x ? `<div class="card flat" style="margin-bottom:12px"><p class="small muted">${esc(describe(x.ch))}</p>
           ${x.ch.mode === 'daily'
-            ? `<p style="margin-top:6px;font-weight:800">${done ? '이 날은 이미 완료했어요 ✓' : `오늘 목표: ${esc(goalText(x.ch))}`}</p>`
+            ? `<p style="margin-top:6px;font-weight:800">${editEntry ? '이 날 하루 목표 완료 ✓ · 메모만 고칠 수 있어요' : done ? '이 날은 이미 완료했어요 ✓' : `오늘 목표: ${esc(goalText(x.ch))}`}</p>`
             : chAmountHtml(x.ch)}
           </div>` : ''}`
       : `
@@ -204,11 +245,13 @@ export async function openRecord({ partId = null, date = null } = {}) {
           <div class="rec-level-head"><span>강도</span><b style="color:${intensityColor(level).replace(/[\d.]+\)$/, '1)')}">${level}</b><span class="faint">/ ${INTENSITY_MAX} · ${levelWord(level)}</span></div>
           <div class="rec-level-bar">${Array.from({ length: INTENSITY_MAX }, (_, i) => i + 1).map(n => `<button role="radio" aria-checked="${n === level}" aria-label="강도 ${n}" data-level="${n}" class="${n <= level ? 'fill' : ''} ${n === level ? 'on' : ''}" style="--lv:${intensityColor(n)}">${n}</button>`).join('')}</div>
           <div class="rec-level-ends"><span>쉬움</span><span>한계</span></div></div>
-        <div class="rec-photos">${photos.map((p, i) => `<div class="thumb press" data-recedit="${i}" role="button" aria-label="사진 ${i + 1} 다시 맞추기"><img src="${p.url}" alt=""><span class="crop-hint">맞추기</span><button type="button" data-rm="${i}" aria-label="사진 빼기">✕</button></div>`).join('')}
+        <div class="rec-photos">${photos.map((p, i) => p.existing
+          ? `<div class="thumb"><img src="${p.url}" alt="사진 ${i + 1}"><button type="button" data-rm="${i}" aria-label="사진 빼기">✕</button></div>`
+          : `<div class="thumb press" data-recedit="${i}" role="button" aria-label="사진 ${i + 1} 다시 맞추기"><img src="${p.url}" alt=""><span class="crop-hint">맞추기</span><button type="button" data-rm="${i}" aria-label="사진 빼기">✕</button></div>`).join('')}
           ${photos.length < MAX_PHOTOS ? '<label class="add-photo press" aria-label="사진 추가">📷<input type="file" accept="image/*" multiple hidden></label>' : ''}</div>`}
       <input class="input" name="memo" maxlength="${kind === 'challenge' ? 80 : 200}" placeholder="한 줄 메모 (선택) · 예: 고려 5번, 발목 조심" value="${esc(memo)}" style="margin:12px 0">
-      <button class="btn primary block" data-act="save" ${(kind === 'challenge' && (!x || done)) ? 'disabled' : ''}>저장</button>
-      <p class="tiny faint" style="text-align:center;margin-top:8px">저장하면 커뮤니티에 자동으로 올라가요${curDate !== choices[0].key ? ' · 지난 날짜는 "나중에 기록" 표시가 붙어요' : ''}</p>`;
+      <button class="btn primary block" data-act="save" ${(kind === 'challenge' && (!x || done)) ? 'disabled' : ''}>${editing ? '고친 내용 저장' : '저장'}</button>
+      <p class="tiny faint" style="text-align:center;margin-top:8px">${editing ? '응원·댓글은 그대로 두고 커뮤니티 글도 같이 바뀌어요' : `저장하면 커뮤니티에 자동으로 올라가요${curDate !== choices[0].key ? ' · 지난 날짜는 "나중에 기록" 표시가 붙어요' : ''}`}</p>`;
   };
   const keep = () => {   // 다시 그리기 전에 적던 값 보관
     const a = body.querySelector('[name=amount]'); if (a) amount = a.value;
@@ -219,11 +262,12 @@ export async function openRecord({ partId = null, date = null } = {}) {
     const cs = body.querySelector('[name=csets]'); if (cs) csets = cs.value;
   };
   paint();
-  const s = sheet({ title: '기록하기', content: body, tall: false, onClose: () => {
+  const s = sheet({ title: editing ? '기록 고치기' : '기록하기', content: body, tall: false, onClose: () => {
+    if (editing) { if (!finished && touched) toast('아직 저장하지 않았어요. 다시 열면 고치던 내용이 남아 있어요'); return; }
     draft.closed(openTok);
     if (!finished && hasContent()) toast('쓰던 기록은 저장해 뒀어요. 다시 열면 이어서 쓸 수 있어요');
   } });
-  const openTok = draft.opened({ type: 'record', key: RKEY });
+  const openTok = editing ? null : draft.opened({ type: 'record', key: RKEY });
   if (restored) draft.getFiles(RKEY).then(items => {
     if (photos.length) return;
     for (const it of items.slice(0, MAX_PHOTOS)) if (it.blob) photos.push({ ...it, url: URL.createObjectURL(it.blob) });
@@ -302,12 +346,12 @@ export async function openRecord({ partId = null, date = null } = {}) {
   on(body, '[data-part]', 'click', (e, b) => { keep(); curPart = b.dataset.part; amount = cper = csets = ''; paint(); });
   on(body, '[data-level]', 'click', (e, b) => { keep(); level = Number(b.dataset.level); paint(); });
   on(body, '[data-add]', 'click', (e, b) => { const i = body.querySelector('[name=amount]'); i.value = Math.round(((Number(i.value) || 0) + Number(b.dataset.add)) * 10) / 10; spring(i, {}, { transform: t => `scale(${1.04 - 0.04 * t})` }); });
-  on(body, '[data-rm]', 'click', (e, b) => { e.stopPropagation(); keep(); const [p] = photos.splice(Number(b.dataset.rm), 1); URL.revokeObjectURL(p.url); paint(); savePhotos(); });
+  on(body, '[data-rm]', 'click', (e, b) => { e.stopPropagation(); keep(); const [p] = photos.splice(Number(b.dataset.rm), 1); if (!p.existing) URL.revokeObjectURL(p.url); paint(); savePhotos(); });
   // 사진: 고르면 하나씩 '사진 맞추기'(자르기) 화면을 거친다. 올린 뒤에도 눌러서 다시 맞출 수 있다.
   on(body, '[data-recedit]', 'click', async (e, b) => {
     if (e.target.closest('[data-rm]')) return;
     const p = photos[Number(b.dataset.recedit)];
-    if (!p) return;
+    if (!p || p.existing) return;
     keep();
     const crop = await cropImage(p.file, { prev: p.crop });
     if (!crop) return;
@@ -331,16 +375,27 @@ export async function openRecord({ partId = null, date = null } = {}) {
     }
     paint(); savePhotos();
   });
+  // 새 기록은 log, 고치기는 update(원래 사진 중 남긴 것 + 새로 고른 사진)
+  const saveWorkout = args => (editPost
+    ? api.workouts.update(editPost.id, { ...args, keepPhotos: photos.filter(p => p.existing).map(p => p.path), photos: photos.filter(p => !p.existing).map(p => p.blob) })
+    : api.workouts.log({ ...args, photos: photos.map(p => p.blob) }));
   on(body, '[data-act=save]', 'click', async (e, btn) => {
     keep();
     try {
       busy(btn);
       const day = recordDate({ picked: curDate, openedOn: choices[0].key });
       if (kind === 'challenge') {
-        const x = all.find(a => a.part.id === curPart);
+        const x = editEntry ? ex : all.find(a => a.part.id === curPart);
         const bySets = x.ch.mode !== 'daily' && x.ch.unit !== 'km' && cmode === 'sets';
         if (bySets && !(chTotal() > 0)) { busy(btn, false); shake(body.querySelector('.ch-sets') || btn); toast(`한 세트에 몇 ${chWord(x.ch.unit)}, 몇 세트 했는지 적어 주세요`); return; }
-        await api.entries.add({ partId: curPart, date: day, amount: x.ch.mode === 'daily' ? dailyAmount(x.ch) : bySets ? chTotal() : Number(amount), memo });
+        const n = x.ch.mode === 'daily' ? dailyAmount(x.ch) : bySets ? chTotal() : Number(amount);
+        if (editEntry) {
+          await api.entries.update(editEntry.id, { amount: n, memo });
+          finished = true; editDrafts.delete(editKey); drawCheck(btn, '고쳤어요'); changed();
+          setTimeout(() => { s.close(); toast('기록을 고쳤어요'); }, 750);
+          return;
+        }
+        await api.entries.add({ partId: curPart, date: day, amount: n, memo });
       } else {
         if (picked.length) {   // 종목별 기록
           let parts;
@@ -350,25 +405,26 @@ export async function openRecord({ partId = null, date = null } = {}) {
             shake(row || btn); row?.scrollIntoView({ block: 'center', behavior: 'smooth' }); toast(er.message); return;
           }
           const t = partsTotal(parts);
-          const post = await api.workouts.log({ kind, unit: t.unit, amount: t.amount, parts, items: picked, intensity: level, memo, photos: photos.map(p => p.blob), date: day });
+          const post = await saveWorkout({ kind, unit: t.unit, amount: t.amount, parts, items: picked, intensity: level, memo, date: day });
           localStorage.setItem(LAST_KIND, kind);
-          finished = true; draft.clear(RKEY); drawCheck(btn, '기록했어요'); changed();
+          finished = true; editDrafts.delete(editKey); if (!editing) draft.clear(RKEY); drawCheck(btn, editing ? '고쳤어요' : '기록했어요'); changed();
           const cnt = post?.workout?.counted || [];
-          const msg = cnt.length ? `챌린지에도 더했어요 · ${cnt.map(c => `${c.title} ${c.daily ? '오늘 완료' : `+${fmtAmount(c.unit, Number(c.amount))}`}`).join(', ')}` : '커뮤니티에 올라갔어요';
+          const msg = cnt.length ? `챌린지에도 ${editing ? '다시 셌어요' : '더했어요'} · ${cnt.map(c => `${c.title} ${c.daily ? '오늘 완료' : `+${fmtAmount(c.unit, Number(c.amount))}`}`).join(', ')}` : editing ? '기록을 고쳤어요' : '커뮤니티에 올라갔어요';
           setTimeout(() => { s.close(); toast(msg, cnt.length ? 3500 : undefined); }, 750);
           return;
         }
         const u = curUnit();
         const value = u === 'sec' ? clockNow() : Number(amount);
         if (!(value > 0)) { busy(btn, false); shake(body.querySelector('.rec-amount')); toast({ km: '몇 km 했는지 적어 주세요', reps: '몇 회 했는지 적어 주세요' }[u] || '몇 분 몇 초 했는지 적어 주세요'); return; }
-        await api.workouts.log({ kind, unit: u, items: picked, amount: value, intensity: level, memo, photos: photos.map(p => p.blob), date: day });
+        await saveWorkout({ kind, unit: u, items: picked.length ? picked : keepItems, amount: value, intensity: level, memo, date: day });
         localStorage.setItem(LAST_KIND, kind);
       }
       finished = true;
-      draft.clear(RKEY);
-      drawCheck(btn, '기록했어요');
+      editDrafts.delete(editKey);
+      if (!editing) draft.clear(RKEY);
+      drawCheck(btn, editing ? '고쳤어요' : '기록했어요');
       changed();
-      setTimeout(() => { s.close(); toast('커뮤니티에 올라갔어요'); }, 750);
+      setTimeout(() => { s.close(); toast(editing ? '기록을 고쳤어요' : '커뮤니티에 올라갔어요'); }, 750);
     } catch (err) {
       busy(btn, false);
       shake(btn);
