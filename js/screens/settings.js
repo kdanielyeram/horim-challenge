@@ -207,19 +207,30 @@ export function registerSettings() {
   router.register('admin', {
     tabbar: false,
     render(el) {
+      let onlyMissing = false;   // 오늘 미인증만 보기(진행 중인 챌린지가 있는데 오늘 기록이 없는 사람)
+      const missing = s => !s.done && s.active > 0;
+      const statusHtml = status => {
+        const list = onlyMissing ? status.filter(missing) : status;
+        return list.length ? list.map(s => `<div class="status-cell ${s.done ? 'ok' : ''}">${esc(s.member.nickname)}<br><span class="tiny">${s.done ? '했어요 ✓' : s.active ? '아직' : '챌린지 없음'}</span></div>`).join('')
+          : `<p class="small muted" style="grid-column:1/-1;padding:8px 2px">${onlyMissing ? '오늘 아직 안 한 사람이 없어요 🎉' : '승인된 회원이 없어요.'}</p>`;
+      };
+      let lastStatus = [];
       const paint = async () => {
         const [pending, all, status, code, notices, reports] = await Promise.all([
           api.members.list({ status: 'pending' }), api.members.list({ status: 'approved' }), api.admin.todayStatus(),
           api.admin.getJoinCode(), api.notices.list(), api.admin.reports(),
         ]);
         const done = status.filter(s => s.done).length;
+        lastStatus = status;
+        const miss = status.filter(missing).length;
         el.innerHTML = `${header({ title: '사범 관리', back: true })}
           <div class="section-title" style="margin-top:4px"><h2>가입 승인 대기 ${pending.length ? `<span class="tag red">${pending.length}</span>` : ''}</h2></div>
           <div class="card flat" style="padding:4px 14px">${pending.length ? pending.map(m => `<div class="list-item">${avatar(m.nickname, 36)}<div class="grow"><b>${esc(m.nickname)}</b>
             <p class="tiny muted">${esc(m.grade)} · ${esc(m.cls)}${m.rank ? ` · ${esc(m.rank)}` : ''} · ${relTime(m.createdAt)} 신청</p></div>
             <button class="btn ghost small" data-no="${m.id}">거절</button><button class="btn primary small" data-ok="${m.id}">승인</button></div>`).join('') : '<p class="small muted" style="padding:12px 0">대기 중인 신청이 없어요.</p>'}</div>
           <div class="section-title"><h2>오늘 현황</h2><span class="small muted">${done} / ${status.length}명 기록</span></div>
-          <div class="status-grid">${status.map(s => `<div class="status-cell ${s.done ? 'ok' : ''}">${esc(s.member.nickname)}<br><span class="tiny">${s.done ? '했어요 ✓' : s.active ? '아직' : '챌린지 없음'}</span></div>`).join('')}</div>
+          <div class="chips" style="margin:0 0 10px"><button class="chip ${onlyMissing ? '' : 'on'}" data-miss="">전체</button><button class="chip ${onlyMissing ? 'on' : ''}" data-miss="1">오늘 미인증만 보기 · ${miss}명</button></div>
+          <div class="status-grid">${statusHtml(status)}</div>
           <div class="section-title"><h2>챌린지 · 공지</h2></div>
           <div class="card flat" style="padding:0 14px">
             <button class="menu-item" data-act="class">🥋 부 전체에 챌린지 걸기</button>
@@ -270,6 +281,11 @@ export function registerSettings() {
       on(el, '[data-rmn]', 'click', safe(async (e, b) => { await api.notices.remove(b.dataset.rmn); changed(); await paint(); }));
       on(el, '[data-hide]', 'click', safe(async (e, b) => { await api.admin.hidePost(b.dataset.hide); toast('숨겼어요'); changed(); await paint(); }));
       on(el, '[data-view]', 'click', (e, b) => router.go('post', { id: b.dataset.view }));
+      on(el, '[data-miss]', 'click', (e, b) => {   // 다시 불러오지 않고 그 자리에서 거른다
+        onlyMissing = !!b.dataset.miss;
+        el.querySelectorAll('[data-miss]').forEach(c => c.classList.toggle('on', c === b));
+        el.querySelector('.status-grid').innerHTML = statusHtml(lastStatus);
+      });
       on(el, '[data-act]', 'click', async (e, b) => {
         const a = b.dataset.act;
         if (a === 'class') router.go('challenge-new', { classMode: true });

@@ -544,4 +544,13 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 .ch-total { margin-left: 6px; font-size: 16px; font-variant-numeric: tabular-nums; }
 .rec-linked { margin: 4px 0 8px; padding: 9px 12px; border-radius: 12px; background: rgba(179, 32, 42, .08); font-size: 13px; line-height: 1.45; }
 .rec-linked span { color: var(--text-2); font-size: 12px; }
+.rec-linked .rl { margin-top: 4px; font-size: 13px; }
+.rec-linked .rl::before { content: '· '; color: var(--text-3); }
+.rec-linked .rl-complete, .rec-linked .rl-add { color: var(--crimson, #b3202a); font-weight: 700; }
+.rec-linked .rl-complete b, .rec-linked .rl-add b { color: var(--text); }
+.rec-linked .rl-mismatch, .rec-linked .rl-empty, .rec-linked .rl-already { color: var(--text-2); }
+.rec-last { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; margin-bottom: 10px; padding: 10px 14px; border: 0; border-radius: 12px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface)); color: var(--text); text-align: left; font-weight: 800; font-size: 14px; }
+.rec-last small { color: var(--text-2); font-weight: 600; font-size: 12px; }
+.rec-last-done { margin: 0 0 10px; padding: 8px 12px; border-radius: 12px; background: var(--surface-2); color: var(--text-2); font-size: 13px; }
 .work-counted { margin: 6px 0 0; font-size: 12px; font-weight: 700; color: var(--accent); }

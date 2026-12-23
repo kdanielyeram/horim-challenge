@@ -9,6 +9,7 @@ import { prepare, readable, MAX_PHOTOS } from '../ui/image.js';
 import { cropImage } from '../ui/cropper.js';
 import { createMyExercises } from '../core/myex.js';
 import { draft } from '../ui/draft.js';
+import { packLast, unpackLast, linkPreview, LAST_REC_KEY } from '../core/quick.js';
 
 // 기록하기의 '내가 추가한 운동': 여기서 추가한 것 + 챌린지에서 추가한 같은 종류의 운동
 const MY_FROM_CHALLENGE = { fitness: ['body', 'gym'], etc: ['wod'], run: ['wod'], kick: ['tkd'], poomsae: ['tkd'], kyorugi: ['tkd'] };
@@ -129,6 +130,12 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
     kind = 'challenge'; curPart = ex.part.id; curDate = ee.date;
     amount = ex.ch.mode === 'daily' ? '' : String(ee.amount); memo = ee.memo || ''; cmode = 'one';
   }
+  // ⚡ 최근 기록 그대로 불러오기(새 기록일 때만): 종류·종목·값·강도만. 메모·사진·날짜는 그대로(오늘)
+  const lastRec = editing ? null : unpackLast(localStorage.getItem(LAST_REC_KEY), { isKind: k => !!workoutKind(k) });
+  let usedLast = false;
+  // 그날 내 다른 일반 기록(매일 챌린지는 그날 기록을 합쳐 본다) — 열리고 나서 받아 온다
+  let myPosts = [];
+  const priorFor = d => myPosts.filter(p => p.workDate === d && p.workout?.parts?.length && p.id !== editPost?.id).map(p => p.workout.parts);
   const ed = editing ? editDrafts.get(editKey) : null;   // 저장 안 하고 닫았던 고치기
   if (ed) ({ kind, curDate, amount, mins, secs, level, picked, unit, pv, cmode, cper, csets, memo } = ed);
 
@@ -176,13 +183,19 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
       ${sm ? modeChips(sm, v.unit, `data-pn="${esc(name)}"`) : ''}
       <div class="rp-in">${fields}</div></div>`;
   };
-  // 고른 종목으로 진행 중인 챌린지가 있으면 거기에도 더해진다고 미리 알려 준다
+  // 고른 종목으로 진행 중인 챌린지가 있으면, 저장하면 얼마나 반영되는지 적는 대로 보여 준다
+  const linkLine = r => {
+    const t = `<b>${esc(r.title)}</b>`, u = r.unit === 'kg' ? 'reps' : r.unit;
+    return { add: `${t} +${fmtAmount(r.unit, r.amount)} 반영`, complete: `${t} 오늘 목표 달성!`, short: `${t} 하루 목표까지 ${fmtAmount(u, r.left)} 남아요`,
+      already: `${t} 이 날은 이미 완료했어요`, mismatch: `${t} 세는 방식이나 무게가 달라 더해지지 않아요`, empty: `${t} 숫자를 적으면 얼마나 더해지는지 보여요` }[r.state];
+  };
   const linkedHtml = () => {
     const ls = all.filter(x => isActiveOn(x.part, x.ch, curDate) && picked.includes(String(x.ch.exercise || '').trim()));
-    if (!ls.length) return '';
-    const daily = ls.some(x => x.ch.mode === 'daily');
-    return `<p class="rec-linked">🔥 진행 중인 챌린지에도 더해져요 · <b>${ls.map(x => esc(x.ch.title || x.ch.exercise)).join(', ')}</b>${daily ? '<br><span>매일 챌린지는 그날 기록을 합쳐 하루 목표를 채우면 완료돼요</span>' : ''}</p>`;
+    if (!ls.length) return '<div class="rec-linked-box"></div>';
+    const rows = linkPreview(ls.map(x => ({ ch: x.ch, entries: x.entries })), partsOf(), { date: curDate, prior: priorFor(curDate), skipPostId: editPost?.id });
+    return `<div class="rec-linked-box"><div class="rec-linked" aria-live="polite">🔥 저장하면 챌린지에도 반영돼요${rows.map(r => `<p class="rl rl-${r.state}">${linkLine(r)}</p>`).join('')}</div></div>`;
   };
+  const refreshLinked = () => { const b = body.querySelector('.rec-linked-box'); if (b) b.outerHTML = linkedHtml(); };
   const partsOf = () => picked.map(name => {
     const v = pv[name] || {};
     const amount = v.unit === 'sec' ? (Number(v.mins) || 0) * 60 + (Number(v.secs) || 0) : v.unit === 'km' ? v.km : v.reps;
@@ -225,7 +238,10 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
     const x = avail.find(a => a.part.id === curPart);
     const done = !editEntry && x && x.ch.mode === 'daily' && doneOn(x, curDate);
     const tiles = [...(avail.length && !editPost ? [{ key: 'challenge', icon: '🔥', label: '챌린지' }] : []), ...WORKOUT_KINDS];
+    const lastWord = lastRec ? `${workoutKind(lastRec.kind)?.label || ''}${lastRec.picked.length ? ` · ${lastRec.picked.join(', ')}` : ''}` : '';
     body.innerHTML = `${restored ? '<div class="draft-bar"><span>📝 쓰던 기록을 불러왔어요</span><button class="link small" data-act="draft-new">새로 쓰기</button></div>' : ''}
+      ${lastRec && !restored ? (usedLast ? '<p class="rec-last-done">⚡ 최근 기록을 불러왔어요 · 숫자만 고쳐서 저장하세요</p>'
+        : `<button class="rec-last press" data-act="use-last"><span>⚡ 최근 기록 그대로 불러오기</span><small>${esc(lastWord)}</small></button>`) : ''}
       ${editEntry ? `<p class="small muted rec-editing">✏️ ${esc(labelOf(curDate))} 챌린지 기록을 고쳐요</p>` : `
       <div class="chips scroll rec-dates" data-nodrag>${choices.map(c => `<button class="chip ${c.key === curDate ? 'on' : ''}" data-date="${c.key}">${c.label}</button>`).join('')}</div>
       <div class="rec-kinds">${tiles.map(t => `<button class="rec-kind press ${t.key === kind ? 'on' : ''}" data-kind="${t.key}"><span class="em">${t.icon}</span>${t.label}</button>`).join('')}</div>`}
@@ -268,6 +284,7 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
     if (!finished && hasContent()) toast('쓰던 기록은 저장해 뒀어요. 다시 열면 이어서 쓸 수 있어요');
   } });
   const openTok = editing ? null : draft.opened({ type: 'record', key: RKEY });
+  if (state.me?.id) api.posts.byMember(state.me.id, { limit: 60 }).then(list => { myPosts = list; refreshLinked(); }).catch(() => {});
   if (restored) draft.getFiles(RKEY).then(items => {
     if (photos.length) return;
     for (const it of items.slice(0, MAX_PHOTOS)) if (it.blob) photos.push({ ...it, url: URL.createObjectURL(it.blob) });
@@ -278,6 +295,18 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
     amount = mins = secs = memo = ''; picked = []; level = INTENSITY_MID; restored = false;
     draft.clear(RKEY);
     paint();
+  });
+  on(body, '[data-act=use-last]', 'click', () => {
+    keep();
+    ({ kind, unit, picked } = lastRec);
+    picked = picked.slice();
+    pv = JSON.parse(JSON.stringify(lastRec.pv));
+    amount = lastRec.amount; mins = lastRec.mins; secs = lastRec.secs;
+    if (lastRec.level) level = lastRec.level;
+    curDate = choices[0].key;   // 날짜는 오늘로
+    usedLast = true;
+    paint();
+    body.querySelector('.rp-i, [name=amount], [name=mins]')?.focus();
   });
   on(body, '[data-date]', 'click', (e, b) => { keep(); curDate = b.dataset.date; paint(); });
   on(body, '[data-kind]', 'click', (e, b) => { keep(); if (b.dataset.kind !== kind) { amount = ''; picked = []; unit = null; pv = {}; } kind = b.dataset.kind; paint(); });
@@ -320,7 +349,7 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
   on(body, '[data-pu]', 'click', (e, b) => { const v = pv[b.dataset.pn] ||= {}; if (v.unit !== b.dataset.pu) { v.unit = b.dataset.pu; paintAmount(); } });
   body.addEventListener('input', e => {
     const t = e.target;
-    if (t.dataset?.pf) (pv[t.dataset.pn] ||= {})[t.dataset.pf] = t.value;
+    if (t.dataset?.pf) { (pv[t.dataset.pn] ||= {})[t.dataset.pf] = t.value; refreshLinked(); }
     if (t.name === 'cper' || t.name === 'csets') {   // 세트 × 횟수 = 합계를 바로 보여 준다
       keep();
       const x = all.find(a => a.part.id === curPart), b = body.querySelector('.ch-total');
@@ -406,6 +435,7 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
           }
           const t = partsTotal(parts);
           const post = await saveWorkout({ kind, unit: t.unit, amount: t.amount, parts, items: picked, intensity: level, memo, date: day });
+          if (!editing) localStorage.setItem(LAST_REC_KEY, JSON.stringify(packLast({ kind, unit: null, picked, pv, level })));
           localStorage.setItem(LAST_KIND, kind);
           finished = true; editDrafts.delete(editKey); if (!editing) draft.clear(RKEY); drawCheck(btn, editing ? '고쳤어요' : '기록했어요'); changed();
           const cnt = post?.workout?.counted || [];
@@ -417,6 +447,7 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
         const value = u === 'sec' ? clockNow() : Number(amount);
         if (!(value > 0)) { busy(btn, false); shake(body.querySelector('.rec-amount')); toast({ km: '몇 km 했는지 적어 주세요', reps: '몇 회 했는지 적어 주세요' }[u] || '몇 분 몇 초 했는지 적어 주세요'); return; }
         await saveWorkout({ kind, unit: u, items: picked.length ? picked : keepItems, amount: value, intensity: level, memo, date: day });
+        if (!editing) localStorage.setItem(LAST_REC_KEY, JSON.stringify(packLast({ kind, unit: u, picked: [], pv: {}, level, amount, mins, secs })));
         localStorage.setItem(LAST_KIND, kind);
       }
       finished = true;

@@ -93,6 +93,31 @@ window.__tour = async function tour({ coach = true } = {}) {
     }
   }
 
+  // 사범 관리: 오늘 미인증만 보기
+  if (coach) await visit('settings', ['회원 · 공지', '오늘 미인증만 보기']);
+  // 기록하기: ⚡ 최근 기록 그대로 불러오기 → 값이 채워진 채로 + 챌린지 반영 미리보기
+  {
+    const { draft } = await import('/js/ui/draft.js');
+    draft.clear('record');   // 쓰던 기록이 있으면 그걸 먼저 보여 주므로, 빈 상태에서 시작
+    localStorage.setItem('horim:last-record', JSON.stringify({ kind: 'fitness', picked: ['푸시업'], pv: { 푸시업: { unit: 'reps', sm: 'sets', reps: '20', sets: '3' } }, level: 6 }));
+    await tab('home');
+    const rec = find('+ 기록하기');
+    if (rec) {
+      await tap(rec); await w(900);
+      const last = find('최근 기록 그대로 불러오기');
+      if (!last) issues.push('[기록하기] 최근 기록 불러오기 버튼이 없음');
+      else {
+        await tap(last); await w(700);
+        if (!document.querySelector('#sheet-root [data-row="푸시업"] [data-pf=reps]')?.value) issues.push('[기록하기 > 최근 기록] 값이 안 채워짐');
+        await check('기록하기 > 최근 기록 불러오기');
+      }
+      await back();
+      if (sheetOpen()) { document.querySelector('#sheet-root .sheet-x')?.click(); await w(400); }
+    }
+    localStorage.removeItem('horim:last-record');
+    draft.clear('record');
+  }
+
   // 뒤로 가기: 다른 탭 → 홈 → 종료 안내
   await tab('record');
   await back();
