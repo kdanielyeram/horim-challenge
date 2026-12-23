@@ -121,8 +121,8 @@ export function registerHome() {
         list.sort((a, b) => doneOn(a, t) - doneOn(b, t));
         box.innerHTML = list.map(x => {
           const done = doneOn(x, t) && x.ch.mode === 'daily';
-          return `<article class="card today-card ${done ? 'is-done' : ''}" data-part="${x.part.id}">
-            <p class="cat">${catIcon(x.ch)} ${x.ch.mode === 'daily' ? '매일' : '누적'}${x.inviter ? ` · ${esc(x.inviter.nickname)}님이 건` : ''}</p>
+          return `<article class="card today-card press ${done ? 'is-done' : ''}" data-part="${x.part.id}" role="button" tabindex="0" aria-label="${esc(goalText(x.ch))} 자세히 보기">
+            <p class="cat row between"><span>${catIcon(x.ch)} ${x.ch.mode === 'daily' ? '매일' : '누적'}${x.inviter ? ` · ${esc(x.inviter.nickname)}님이 건` : ''}</span><span class="faint">자세히 ›</span></p>
             <h3>${esc(goalText(x.ch))}</h3>
             ${progressHTML(x)}
             ${x.ch.mode === 'daily'
@@ -258,6 +258,10 @@ export function registerHome() {
           openRecord({ partId: b.closest('[data-part]').dataset.part });
         }
       });
+      // 오늘의 챌린지 카드: 버튼 말고 카드 아무 곳이나 누르면 그 챌린지 자세히 보기로
+      const openCard = card => router.go('challenge-detail', { partId: card.dataset.part });
+      on(el, '.today-card[data-part]', 'click', (e, card) => { if (!e.target.closest('[data-act], a')) openCard(card); });
+      on(el, '.today-card[data-part]', 'keydown', (e, card) => { if ((e.key === 'Enter' || e.key === ' ') && e.target === card) { e.preventDefault(); openCard(card); } });
       on(el, '[data-day]', 'click', (e, b) => openDay(b.dataset.day));
       on(el, '[data-cls]', 'click', (e, b) => {
         rankCls = b.dataset.cls;
