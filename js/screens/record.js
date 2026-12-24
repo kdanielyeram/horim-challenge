@@ -5,7 +5,7 @@ import { sheet, toast, confirm, countUp, stagger } from '../ui/motion.js';
 import { esc, on, header, emptyState } from '../ui/dom.js';
 import { todayKST, monthRange, monthGrid, labelOf, timeKST, canRecordOn } from '../core/dates.js';
 import { goalText, fmtAmount, workoutKind, workoutSummary } from '../core/catalog.js';
-import { leaderboard, streakOf, activeDatesByMember, seedFor } from '../core/scoring.js';
+import { streakOf, activeDatesByMember, seedFor } from '../core/scoring.js';
 import { state } from '../state.js';
 import { bus, isActiveOn, doneOn, catIcon, openRecord } from './shared.js';
 
@@ -15,6 +15,7 @@ export function registerRecord() {
       let month = todayKST().slice(0, 7) + '-01';
       let mine = [];
       let r = null;
+      let monthPts = 0;   // 이번 달 내 점수(서버가 센 순위에서)
       el.innerHTML = `${header({ title: '기록', right: '<button class="btn primary small" data-act="rec">+ 기록하기</button>' })}
         <div class="stat-row"><div class="stat"><b data-s="days">0</b><span>이번 달 완료일</span></div>
           <div class="stat"><b data-s="streak">0</b><span>연속 기록</span></div><div class="stat"><b data-s="pts">0</b><span>이번 달 점수</span></div></div>
@@ -43,8 +44,7 @@ export function registerRecord() {
         const monthDays = myDates.filter(d => d >= monthRange(t).from && d <= t);
         countUp($('[data-s=days]'), 0, new Set(monthDays).size);
         countUp($('[data-s=streak]'), 0, streakOf(myDates, t, seedFor(r.seeds, state.me.id)).current);
-        const lb = leaderboard(r.members, r.challenges, r.parts, r.entries, { ...monthRange(t), seeds: r.seeds });
-        countUp($('[data-s=pts]'), 0, lb.find(x => x.memberId === state.me.id)?.points || 0);
+        countUp($('[data-s=pts]'), 0, monthPts);
 
         $('.cal-title').textContent = `${Number(month.slice(0, 4))}년 ${Number(month.slice(5, 7))}월`;
         $('.cal-grid').innerHTML = ['일', '월', '화', '수', '목', '금', '토'].map(d => `<div class="cal-dow">${d}</div>`).join('') +
@@ -117,7 +117,10 @@ export function registerRecord() {
         const lo = month < monthRange(t).from ? month : monthRange(t).from;
         const hi = monthRange(month).to > t ? monthRange(month).to : t;
         try {
-          [mine, r] = await Promise.all([api.challenges.myParticipations(), api.entries.range({ from: lo, to: hi })]);
+          let lb;
+          [mine, r, lb] = await Promise.all([api.challenges.myParticipations(), api.entries.range({ from: lo, to: hi, lookback: 0, member: state.me.id }),
+            api.entries.leaderboard(monthRange(t))]);
+          monthPts = lb.find(x => x.memberId === state.me.id)?.points || 0;
         } catch (er) { toast(navigator.onLine === false ? '인터넷 연결을 확인해 주세요' : er.message); if (!r) return; }
         paint();
       }

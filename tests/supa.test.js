@@ -289,3 +289,47 @@ test('PIN change: a server error in the result is thrown; an old server still us
   await (await createSupa({ client: old })).auth.changePin('1111', '1234');
   assert.ok(old.calls.some(x => x.rpc === 'change_pin'));
 });
+
+// ───────────────────────── Phase 3
+const memRow = { id: 'm1', nickname: '관장님', grade: '사범', cls: '성인', rank: '', role: 'coach', status: 'approved', created_at: 't', avatar: null };
+const noFn3 = () => { throw Object.assign(new Error('Could not find the function'), { code: 'PGRST202' }); };
+
+test('member list is fetched once a minute, and again right after a member change', async () => {
+  let t = 1_000_000;
+  const c = fakeClient({ members: [memRow] }, { me: () => ME, admin_approve: () => null, update_profile: () => memRow });
+  const api = await createSupa({ client: c, now: () => t });
+  const n = () => c.calls.filter(q => q.table === 'members').length;
+  await api.members.list(); await api.members.list({ status: 'approved' });
+  assert.equal(n(), 1);
+  t += 61_000; await api.members.list();
+  assert.equal(n(), 2);
+  await api.admin.approve('x', true); await api.members.list();
+  assert.equal(n(), 3);
+  await api.auth.updateProfile({ nickname: '관장님' }); await api.members.list();
+  assert.equal(n(), 4);
+});
+
+test('rankings come from the server; an old server falls back to counting in the app', async () => {
+  const c = fakeClient({}, { me: () => ME, leaderboard_between: () => [{ memberId: 'm1', points: 12, rank: 1 }] });
+  const api = await createSupa({ client: c });
+  assert.deepEqual(await api.entries.leaderboard({ from: '2026-12-01', to: '2026-12-31', cls: '성인' }), [{ memberId: 'm1', points: 12, rank: 1 }]);
+  assert.deepEqual(c.calls.find(x => x.rpc === 'leaderboard_between').args, { p_from: '2026-12-01', p_to: '2026-12-31', p_cls: '성인' });
+  const old = await createSupa({ client: fakeClient({ members: [memRow] }, { me: () => ME, leaderboard_between: noFn3, streak_seeds: () => ({}) }) });
+  assert.deepEqual(await old.entries.leaderboard({ from: '2026-12-01', to: '2026-12-31' }), [{ memberId: 'm1', points: 0, rank: 1 }]);
+});
+
+test('queued photos are deleted from storage, then cleared; failures stay queued; old server is quiet', async () => {
+  const c = fakeClient({}, { me: () => ME, photo_queue_take: () => ['m1/a.jpg', 'm1/b.jpg'], photo_queue_done: () => null, remove_post: () => ['m1/c.jpg'] });
+  const api = await createSupa({ client: c });
+  assert.equal(await api.photos.flush(), 2);
+  assert.deepEqual(c.rec.removed, ['m1/a.jpg', 'm1/b.jpg']);
+  assert.deepEqual(c.calls.find(x => x.rpc === 'photo_queue_done').args, { p_paths: ['m1/a.jpg', 'm1/b.jpg'] });
+  await api.posts.remove('p1');
+  assert.deepEqual(c.calls.filter(x => x.rpc === 'photo_queue_done').at(-1).args, { p_paths: ['m1/c.jpg'] });
+
+  const bad = fakeClient({}, { me: () => ME, photo_queue_take: () => ['m1/a.jpg'], photo_queue_done: () => null });
+  bad.storage.from = () => ({ remove: async () => ({ error: { message: 'network' } }) });
+  assert.equal(await (await createSupa({ client: bad })).photos.flush(), 0);
+  assert.ok(!bad.calls.some(x => x.rpc === 'photo_queue_done'));
+  assert.equal(await (await createSupa({ client: fakeClient({}, { me: () => ME, photo_queue_take: noFn3 }) })).photos.flush(), 0);
+});

@@ -10,7 +10,7 @@ async function dataUrl(blob) {
   return `data:image/jpeg;base64,${btoa(bin)}`;
 }
 import { GRADES, divisionOf, beltsFor, NOTICE_KINDS, feedMatch, workoutKind, WORKOUT_MAX , REC_UNITS, normParts, partsTotal, challengeShare } from '../core/catalog.js';
-import { isDayComplete, activeDatesByMember, streakOf } from '../core/scoring.js';
+import { isDayComplete, activeDatesByMember, streakOf, leaderboard } from '../core/scoring.js';
 import { dailyAmount, MAX_ENTRY } from '../core/catalog.js';
 
 const DB_KEY = 'horim:db';
@@ -408,11 +408,11 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         save(db);
         return e;
       },
-      async range({ from, to }) {
+      async range({ from, to, lookback = 100, member = null }) {
         const db = load();
         needMe(db);
         // 챌린지는 최대 100일이라 from 100일 전부터면 점수가 정확하다. 그 전의 연속 기록은 seeds 로 이어 센다.
-        const lo = addDays(from, -100);
+        const lo = addDays(from, -lookback);
         const members = db.members.filter(m => m.status === 'approved').map(pub);
         const ids = new Set(members.map(m => m.id));
         const allParts = db.parts.filter(p => ids.has(p.memberId) && p.status === 'active');
@@ -421,7 +421,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         const byId = new Map(challenges.map(c => [c.id, c]));
         const parts = allParts.filter(p => p.startDate && addDays(p.startDate, (byId.get(p.challengeId)?.days || 1) - 1) >= lo);
         const partIds = new Set(parts.map(p => p.id));
-        const entries = db.entries.filter(e => partIds.has(e.participationId) && e.date >= lo && e.date <= to);
+        const entries = db.entries.filter(e => partIds.has(e.participationId) && e.date >= lo && e.date <= to && (!member || parts.find(p => p.id === e.participationId)?.memberId === member));
         const seedDate = addDays(lo, -1);
         const old = db.entries.filter(e => e.date < lo);
         const byMember = {};
@@ -431,7 +431,14 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         }
         return { members, parts, entries, challenges: challenges.filter(c => parts.some(p => p.challengeId === c.id)), seeds: { date: seedDate, byMember } };
       },
+      // 서버의 leaderboard_between 과 같은 결과(데모는 기기에 기록이 다 있어 그대로 센다)
+      async leaderboard({ from, to, cls = null }) {
+        const r = await this.range({ from, to });
+        return leaderboard(r.members, r.challenges, r.parts, r.entries, { from, to, cls: cls || undefined, seeds: r.seeds }).map(x => ({ memberId: x.memberId, points: x.points, rank: x.rank }));
+      },
     },
+
+    photos: { async flush() { return 0; } },   // 데모는 사진을 기기에 바로 지워서 남는 게 없다
 
     workouts: {
       async log({ kind, unit = null, amount, intensity = 5, memo = '', photos = [], date = null, items = [], parts = null }) {

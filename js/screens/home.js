@@ -5,7 +5,7 @@ import { sheet, stamp, toast, countUp, stagger } from '../ui/motion.js';
 import { esc, on, avatar, emptyState, profileLink } from '../ui/dom.js';
 import { todayKST, addDays, monthRange, weekRange, monthGrid, labelOf, timeKST } from '../core/dates.js';
 import { describe, goalText, dailyAmount, fmtAmount, CLASSES } from '../core/catalog.js';
-import { leaderboard, streakOf, activeDatesByMember, completedDates, seedFor } from '../core/scoring.js';
+import { streakOf, activeDatesByMember, completedDates, seedFor } from '../core/scoring.js';
 import { unreadNotices, noticeTitle } from './board.js';
 import { state, isCoach } from '../state.js';
 import { SCHEMA_VERSION } from '../version.js';
@@ -191,11 +191,21 @@ export function registerHome() {
         paint();
       };
 
-      const paintRank = () => {
+      // 순위는 서버가 센 결과만 받는다(회원 전체 기록을 내려받지 않게). 같은 기간·부는 새로고침 전까지 기억.
+      let rankCache = new Map(), rankTok = 0;
+      const paintRank = async () => {
         const t = todayKST();
         const r = rankRange === 'day' ? { from: t, to: t } : rankRange === 'week' ? weekRange(t) : monthRange(t);
-        const rows = leaderboard(data.members, data.challenges, data.parts, data.entries, { ...r, cls: rankCls || undefined, seeds: data.seeds });
+        const key = `${r.from}|${r.to}|${rankCls || ''}`;
+        const tok = ++rankTok;
+        let rows = rankCache.get(key);
+        if (!rows) {
+          try { rows = await api.entries.leaderboard({ ...r, cls: rankCls || null }); } catch (er) { toast(navigator.onLine === false ? '인터넷 연결을 확인해 주세요' : er.message); return; }
+          rankCache.set(key, rows);
+        }
+        if (tok !== rankTok) return;   // 그사이 다른 기간을 골랐으면 늦게 온 결과는 버린다
         const memById = new Map(data.members.map(m => [m.id, m]));
+        rows = rows.filter(x => memById.has(x.memberId));
         const top = rows.slice(0, 3);
         const myRow = rows.find(x => x.memberId === state.me.id);
         const medal = ['🥇', '🥈', '🥉'];
@@ -221,7 +231,8 @@ export function registerHome() {
         const lo = monthRange(month).from < monthRange(t).from ? monthRange(month).from : monthRange(t).from;
         const hi = monthRange(month).to > t ? monthRange(month).to : t;
         try {
-          [data, mine] = await Promise.all([api.entries.range({ from: lo, to: hi }), api.challenges.myParticipations()]);
+          [data, mine] = await Promise.all([api.entries.range({ from: lo, to: hi, lookback: 0 }), api.challenges.myParticipations()]);
+          rankCache = new Map();
         } catch (er) { toast(navigator.onLine === false ? '인터넷 연결을 확인해 주세요' : er.message); if (!data) return; }
         paintHeader(); paintBanners(); paintStreak(); paintTrained(); paintToday(); paintCalendar(); paintRank();
       }

@@ -190,6 +190,13 @@ create table if not exists push_subs (
 );
 create index if not exists push_subs_member_idx on push_subs (member_id);
 
+-- 지운 글·방명록·프로필의 사진 경로. 앱이 Storage 에서 지우면 비우고, 못 지웠으면 다음에 앱을 열 때 다시 지운다.
+create table if not exists photo_delete_queue (
+  path text primary key,
+  created_at timestamptz not null default now()
+);
+alter table photo_delete_queue enable row level security;
+
 create table if not exists auth_fails (
   id bigserial primary key,
   auth_uid uuid,
@@ -398,11 +405,32 @@ begin
 end $$;
 
 -- 프로필 사진 바꾸기/빼기. 예전 경로를 돌려줘서 앱이 예전 사진 파일을 지운다.
+create or replace function _queue_photos(paths text[]) returns void language sql security definer set search_path = public, extensions as $$
+  insert into photo_delete_queue (path) select x from unnest(coalesce(paths, '{}')) x where coalesce(x, '') <> '' on conflict do nothing;
+$$;
+
+-- 내가 지워도 되는 대기 사진(내 폴더 것, 사범은 전부). 지우고 나면 photo_queue_done 으로 비운다.
+create or replace function photo_queue_take() returns text[] language plpgsql stable security definer set search_path = public, extensions as $$
+declare m members := _approved();
+begin
+  return coalesce((select array_agg(path order by created_at) from (
+    select path, created_at from photo_delete_queue
+    where m.role = 'coach' or split_part(path, '/', 1) = m.id::text order by created_at limit 100) q), '{}');
+end $$;
+
+create or replace function photo_queue_done(p_paths text[]) returns void language plpgsql security definer set search_path = public, extensions as $$
+declare m members := _approved();
+begin
+  delete from photo_delete_queue where path = any(coalesce(p_paths, '{}'))
+    and (m.role = 'coach' or split_part(path, '/', 1) = m.id::text);
+end $$;
+
 create or replace function set_avatar(p_path text) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _approved(); old text := m.avatar;
 begin
   if p_path is not null and p_path !~ ('^' || m.id::text || '/[0-9a-f-]{36}\.jpg$') then raise exception '사진 경로가 올바르지 않아요'; end if;
   update members set avatar = p_path where id = m.id returning * into m;
+  if old is distinct from p_path then perform _queue_photos(array[old]); end if;
   return jsonb_build_object('member', member_json(m), 'old', old);
 end $$;
 
@@ -433,6 +461,7 @@ begin
     raise exception '마지막 사범님은 탈퇴할 수 없어요. 다른 분을 먼저 사범으로 지정해 주세요';
   end if;
   select coalesce(array_agg(p), '{}') into paths from posts, unnest(photos) p where member_id = m.id;
+  perform _queue_photos(paths || array[m.avatar] || array(select photo from guestbook where member_id = m.id));
   delete from members where id = m.id;
   return paths;
 end $$;
@@ -754,6 +783,7 @@ begin
   perform _recount_day(m.id, od);
   if d <> od then perform _recount_day(m.id, d); end if;
   select * into p from posts where id = o.id;
+  perform _queue_photos(gone);
   return to_jsonb(p) || jsonb_build_object('removed_photos', to_jsonb(gone));
 end $$;
 
@@ -788,6 +818,7 @@ begin
   if p.member_id <> m.id and m.role <> 'coach' then raise exception '본인 글만 지울 수 있어요'; end if;
   delete from posts where id = p.id;
   if p.workout ? 'parts' then perform _recount_day(p.member_id, p.work_date); end if;   -- 그날 합쳐 채운 매일 목표도 다시 센다
+  perform _queue_photos(p.photos);
   return p.photos;
 end $$;
 
@@ -854,6 +885,62 @@ begin
     select jsonb_object_agg(member_id, n) from runs where last = lo - 1), '{}'::jsonb);
 end $$;
 
+-- 순위: 앱의 js/core/scoring.js leaderboard() 와 똑같은 점수(매일 완료 10 · 누적 10%마다 2 + 달성 20 · 남이 건 챌린지 완주 10
+-- · 연속 3일째부터 하루 2 + 7일마다 10)를 서버에서 세서, 회원 전체 기록 대신 순위 결과만 내려 준다.
+create or replace function leaderboard_between(p_from date, p_to date, p_cls text default null) returns jsonb
+language plpgsql stable security definer set search_path = public, extensions as $$
+begin
+  perform _approved();
+  return coalesce((
+    with pr as (
+      select p.id as pid, p.member_id, (p.invited_by is not null and p.invited_by <> p.member_id) as invited,
+             c.mode, c.unit, c.target, c.days, _daily_amount(c) as goal
+      from participations p join challenges c on c.id = p.challenge_id
+      join members mm on mm.id = p.member_id and mm.status = 'approved'
+      where p.status = 'active'),
+    sums as (
+      select pr.*, e.date, sum(e.amount) as s
+      from pr join entries e on e.participation_id = pr.pid
+      where e.date <= p_to
+      group by pr.pid, pr.member_id, pr.invited, pr.mode, pr.unit, pr.target, pr.days, pr.goal, e.date),
+    day_ok as (select *, (unit = 'done' and s > 0) or (unit <> 'done' and s >= goal) as ok from sums),
+    tot as (
+      select pid, member_id, invited, target, date,
+             sum(s) over (partition by pid order by date) as acc
+      from sums where mode = 'total'),
+    tot2 as (select *, least(10, floor(acc * 10 / target + 1e-9))::int as steps from tot),
+    dcomp as (select pid, member_id, invited, days, date, row_number() over (partition by pid order by date) as k
+              from day_ok where mode = 'daily' and ok),
+    act as (select distinct member_id, date from day_ok where mode = 'total' or ok),
+    isl as (select member_id, date, date - (row_number() over (partition by member_id order by date))::int as g from act),
+    stk as (select member_id, date, row_number() over (partition by member_id, g order by date) as n from isl),
+    ev as (
+      select member_id, date, 10 as pts from dcomp
+      union all
+      select member_id, date, (steps - coalesce(lag(steps) over w, 0)) * 2
+             + case when acc >= target and coalesce(lag(acc) over w, 0) < target then 20 else 0 end
+      from tot2 window w as (partition by pid order by date)
+      union all
+      select member_id, date, 10 from dcomp where invited and k = days
+      union all
+      select member_id, min(date), 10 from tot2 where invited and acc >= target group by pid, member_id
+      union all
+      select member_id, date, case when n >= 3 then 2 else 0 end + case when n % 7 = 0 then 10 else 0 end from stk),
+    pool as (select m.id, m.created_at from members m where m.status = 'approved' and (nullif(p_cls, '') is null or m.cls = p_cls)),
+    pts as (
+      select pool.id, pool.created_at,
+             coalesce((select sum(ev.pts) from ev where ev.member_id = pool.id and ev.date between p_from and p_to), 0)::int as points
+      from pool),
+    ranked as (select *, rank() over (order by points desc) as rk from pts)
+    select jsonb_agg(jsonb_build_object('memberId', id, 'points', points, 'rank', rk) order by points desc, created_at, id) from ranked
+  ), '[]'::jsonb);
+end $$;
+
+create or replace function monthly_leaderboard(p_month date, p_cls text default null) returns jsonb
+language sql stable security definer set search_path = public, extensions as $$
+  select leaderboard_between(date_trunc('month', p_month)::date, (date_trunc('month', p_month) + interval '1 month - 1 day')::date, p_cls);
+$$;
+
 -- ───────────────────────── 사범 관리
 drop function if exists create_notice(text);
 create or replace function create_notice(p_text text, p_title text default '', p_category text default '공지', p_pinned boolean default false)
@@ -909,6 +996,8 @@ begin
   if member_id = m.id then raise exception '본인은 설정에서 탈퇴해 주세요'; end if;
   if exists (select 1 from members x where x.id = admin_remove_member.member_id and x.role = 'coach') then raise exception '사범님은 내보낼 수 없어요. 먼저 사범 권한을 빼 주세요'; end if;
   select coalesce(array_agg(p), '{}') into paths from posts, unnest(photos) p where posts.member_id = admin_remove_member.member_id;
+  perform _queue_photos(paths || array(select avatar from members x where x.id = admin_remove_member.member_id)
+    || array(select photo from guestbook g where g.member_id = admin_remove_member.member_id));
   delete from members where id = admin_remove_member.member_id;
   return paths;
 end $$;
@@ -996,6 +1085,7 @@ begin
   if g.id is null then raise exception '글을 찾을 수 없어요'; end if;
   if g.member_id <> m.id and g.owner_id <> m.id and m.role <> 'coach' then raise exception '이 글은 지울 수 없어요'; end if;
   delete from guestbook where id = g.id;
+  perform _queue_photos(array[g.photo]);
   return g.photo;
 end $$;
 
@@ -1104,7 +1194,7 @@ drop trigger if exists notifications_push on notifications;
 create trigger notifications_push after insert on notifications for each row execute function _push_out();
 
 -- 서버 설정 버전 (앱의 js/version.js SCHEMA_VERSION 과 같아야 한다). 낮으면 앱이 사범님께 이 파일을 다시 실행하라고 알려 준다.
-create or replace function schema_version() returns int language sql immutable as $$ select 27 $$;
+create or replace function schema_version() returns int language sql immutable as $$ select 28 $$;
 
 revoke all on all functions in schema public from public, anon;
 grant execute on all functions in schema public to authenticated;

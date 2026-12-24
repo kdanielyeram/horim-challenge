@@ -755,3 +755,71 @@ test('create_challenge: empty or broken numbers give a Korean message, not a dat
   const ok = await rpc(U.coach, 'create_challenge', { ch: { exercise: '스쿼트', unit: 'reps', mode: 'daily', perSet: '20', sets: '', days: 7 } });
   assert.equal(Number(ok.per_set), 20);
 });
+
+// ───────────────────────── Phase 3: 서버 순위 집계 · 사진 삭제 대기열
+test('leaderboard_between / monthly_leaderboard give exactly the same points and ranks as the app formula', async () => {
+  const { leaderboard } = await import('../js/core/scoring.js');
+  const me = await approvedMember(V(62), '순위검증');
+  // 매일형(연속 3일 → 연속 점수) + 사범이 건 누적형(목표 넘김 → 단계·달성·완주 보너스)
+  const d = await rpc(V(62), 'create_challenge', { ch: { exercise: '런지순위', unit: 'reps', mode: 'daily', perSet: 10, sets: 1, days: 30 } });
+  const [dp] = await as(V(62), 'select id from participations where challenge_id = $1', [d.id]);
+  await db.exec(`update participations set start_date = kst_today() - 10 where id = '${dp.id}'`);
+  for (const n of [-6, -5, -4, 0]) await rpc(V(62), 'add_entry', { part_id: dp.id, d: await dayOff(n), amount: 10 });
+  const t = await rpc(U.coach, 'create_challenge', { ch: { exercise: '버피순위', unit: 'reps', mode: 'total', target: 100, days: 20 }, invite_ids: `{${me}}` });
+  const [tp] = await as(V(62), 'select id from participations where challenge_id = $1 and member_id = $2', [t.id, me]);
+  await rpc(V(62), 'respond_invite', { part_id: tp.id, accept: true });
+  await db.exec(`update participations set start_date = kst_today() - 8 where id = '${tp.id}'`);
+  await rpc(V(62), 'add_entry', { part_id: tp.id, d: await dayOff(-5), amount: 40 });
+  await rpc(V(62), 'add_entry', { part_id: tp.id, d: await dayOff(-2), amount: 70 });
+
+  const n = v => (v == null ? null : Number(v));
+  const members = (await db.query(`select id, cls, status from members order by created_at, id`)).rows;
+  const challenges = (await db.query(`select id, mode, unit, per_set, sets, target, days from challenges`)).rows
+    .map(c => ({ id: c.id, mode: c.mode, unit: c.unit, perSet: n(c.per_set), sets: n(c.sets), target: n(c.target), days: c.days }));
+  const parts = (await db.query(`select id, member_id, challenge_id, invited_by from participations where status = 'active'`)).rows
+    .map(p => ({ id: p.id, memberId: p.member_id, challengeId: p.challenge_id, invitedBy: p.invited_by }));
+  const entries = (await db.query(`select participation_id, date::text as date, amount from entries`)).rows
+    .map(e => ({ participationId: e.participation_id, date: e.date, amount: n(e.amount) }));
+  const windows = [[-30, 0, null], [-6, -3, null], [0, 0, null], [-30, 0, '일반'], [-5, -2, '일반']];
+  let sawMe = false;
+  for (const [a, b, cls] of windows) {
+    const from = await dayOff(a), to = await dayOff(b);
+    const js = leaderboard(members, challenges, parts, entries, { from, to, cls: cls || undefined }).map(r => ({ memberId: r.memberId, points: r.points, rank: r.rank }));
+    const sql = await rpc(V(62), 'leaderboard_between', { p_from: from, p_to: to, p_cls: cls });
+    assert.deepEqual(sql, js, `기간 ${from}~${to} ${cls || '전체'}`);
+    if (js.find(r => r.memberId === me)?.points > 0) sawMe = true;
+  }
+  assert.ok(sawMe);
+  // 한 달 묶음: 그 달 1일~말일
+  const t0 = await today();
+  const first = `${t0.slice(0, 8)}01`;
+  const month = await rpc(V(62), 'monthly_leaderboard', { p_month: t0, p_cls: null });
+  const last = (await db.query(`select ((date_trunc('month', $1::date) + interval '1 month - 1 day')::date)::text as d`, [t0])).rows[0].d;
+  assert.deepEqual(month, await rpc(V(62), 'leaderboard_between', { p_from: first, p_to: last, p_cls: null }));
+  await rejects(as(null, `select leaderboard_between(current_date, current_date)`), /permission|권한|로그인|denied/);
+});
+
+test('photo_delete_queue: removed photos wait in a queue that only their owner or a coach can clear', async () => {
+  const a = await approvedMember(V(63), '사진정리');
+  const b = await approvedMember(V(64), '남의사진');
+  const ph = `${a}/11111111-1111-1111-1111-111111111111.jpg`;
+  const post = await rpc(V(63), 'create_post', { p_text: '사진', p_photos: `{${ph}}` });
+  assert.deepEqual(await rpc(V(63), 'remove_post', { post_id: post.id }), [ph]);
+  assert.ok((await rpc(V(63), 'photo_queue_take')).includes(ph));
+  assert.ok(!(await rpc(V(64), 'photo_queue_take')).includes(ph));      // 남의 것은 안 보인다
+  assert.ok((await rpc(U.coach, 'photo_queue_take')).includes(ph));     // 사범은 다 지울 수 있다
+  await rpc(V(64), 'photo_queue_done', { p_paths: `{${ph}}` });
+  assert.ok((await rpc(V(63), 'photo_queue_take')).includes(ph));       // 남이 비울 수도 없다
+  await rpc(V(63), 'photo_queue_done', { p_paths: `{${ph}}` });
+  assert.ok(!(await rpc(V(63), 'photo_queue_take')).includes(ph));
+  // 프로필 사진을 바꾸면 예전 사진이, 방명록 글을 지우면 그 사진이 대기열에 들어간다
+  const av1 = `${a}/22222222-2222-2222-2222-222222222222.jpg`, av2 = `${a}/33333333-3333-3333-3333-333333333333.jpg`;
+  await rpc(V(63), 'set_avatar', { p_path: av1 });
+  await rpc(V(63), 'set_avatar', { p_path: av2 });
+  assert.ok((await rpc(V(63), 'photo_queue_take')).includes(av1));
+  const gp = `${b}/44444444-4444-4444-4444-444444444444.jpg`;
+  const g = await rpc(V(64), 'write_guest', { target: a, p_text: '응원해요', p_photo: gp });
+  await rpc(V(63), 'remove_guest', { guest_id: g.id });                 // 방명록 주인이 지움
+  assert.ok((await rpc(V(64), 'photo_queue_take')).includes(gp));       // 사진 올린 사람(또는 사범)이 비운다
+  await rejects(as(V(63), 'select * from photo_delete_queue'), /permission|denied/);
+});

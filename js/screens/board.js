@@ -6,7 +6,7 @@ import { toast, confirm, countUp, stagger } from '../ui/motion.js';
 import { esc, on, header, avatar, emptyState } from '../ui/dom.js';
 import { todayKST, labelOf, weekRange, monthRange, addDays, daysBetween } from '../core/dates.js';
 import { NOTICE_KINDS, goalText, fmtAmount } from '../core/catalog.js';
-import { leaderboard, streakOf, activeDatesByMember, seedFor, progressOf } from '../core/scoring.js';
+import { streakOf, activeDatesByMember, seedFor, progressOf } from '../core/scoring.js';
 import { state, isCoach } from '../state.js';
 import { bus, changed, catIcon, progressHTML, lastDay, teamProgress } from './shared.js';
 import { draft } from '../ui/draft.js';
@@ -156,7 +156,7 @@ export function registerBoard() {
       on(el, '[data-act=edit]', 'click', () => router.go('settings-profile'));
       const root = el.querySelector('.ms');
 
-      const paint = (mine, r, notices) => {
+      const paint = (mine, r, notices, weekLb, monthLb) => {
         const me = state.me;
         const t = todayKST();
         const myParts = r.parts.filter(p => p.memberId === me.id);
@@ -164,9 +164,8 @@ export function registerBoard() {
         const wk = weekRange(t);
         const weekDays = new Set(myDates.filter(d => d >= wk.from && d <= t)).size;
         const streak = streakOf(myDates, t, seedFor(r.seeds, me.id)).current;
-        const lb = leaderboard(r.members, r.challenges, r.parts, r.entries, { ...wk, cls: me.cls, seeds: r.seeds });
-        const myRank = lb.find(x => x.memberId === me.id)?.rank;
-        const monthPts = leaderboard(r.members, r.challenges, r.parts, r.entries, { ...monthRange(t), seeds: r.seeds }).find(x => x.memberId === me.id)?.points || 0;
+        const myRank = weekLb.find(x => x.memberId === me.id)?.rank;
+        const monthPts = monthLb.find(x => x.memberId === me.id)?.points || 0;
 
         const active = mine.filter(x => x.part.status === 'active');
         const success = active.filter(x => teamProgress(x).ratio >= 1);
@@ -215,8 +214,10 @@ export function registerBoard() {
         const t = todayKST();
         try {
           const lo = addDays(t, -40) < monthRange(t).from ? addDays(t, -40) : monthRange(t).from;
-          const [mine, r, notices] = await Promise.all([api.challenges.myParticipations(), api.entries.range({ from: lo, to: t }), api.notices.list()]);
-          paint(mine, r, notices);
+          const me = state.me;
+          const [mine, r, notices, weekLb, monthLb] = await Promise.all([api.challenges.myParticipations(), api.entries.range({ from: lo, to: t, lookback: 0, member: me.id }), api.notices.list(),
+            api.entries.leaderboard({ ...weekRange(t), cls: me.cls }), api.entries.leaderboard(monthRange(t))]);
+          paint(mine, r, notices, weekLb, monthLb);
         } catch (e) { toast(navigator.onLine === false ? '인터넷 연결을 확인해 주세요' : e.message); }
       }
       on(el, '[data-go-tab]', 'click', (e, b) => router.tab(b.dataset.goTab));

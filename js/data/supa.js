@@ -3,6 +3,7 @@
 import { feedMatch } from '../core/catalog.js';
 import { rememberFaces } from '../core/faces.js';
 import { todayKST } from '../core/dates.js';
+import { leaderboard } from '../core/scoring.js';
 
 const BUCKET = 'photos';
 const SIGN_SECONDS = 3600;
@@ -29,7 +30,7 @@ const chal = r => r && ({
 const part = r => r && ({ id: r.id, challengeId: r.challenge_id, memberId: r.member_id, status: r.status, startDate: r.start_date, invitedBy: r.invited_by });
 const entry = r => r && ({ id: r.id, participationId: r.participation_id, memberId: r.member_id, date: r.date, amount: Number(r.amount), memo: r.memo, late: r.late, createdAt: r.created_at, postId: r.post_id || null });
 
-export async function createSupa({ url, key, client } = {}) {
+export async function createSupa({ url, key, client, now = Date.now } = {}) {
   const sb = client || (await loadClientLib()).createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true } });
 
   // 기기마다 익명 세션 하나. 회원 정보는 서버의 devices 표가 이 세션과 회원을 이어 준다.
@@ -77,14 +78,36 @@ export async function createSupa({ url, key, client } = {}) {
   let meCache = null;
   const me = async () => (meCache ||= (await withFaces([mem(await call('me'))]))[0]);
   const myId = async () => (await me())?.id || fail('다시 로그인해 주세요');
-  const memberMap = async () => new Map((await withFaces((await allRows(() => sb.from('members').select('id, nickname, grade, cls, rank, role, status, created_at, avatar').order('created_at'))).map(mem))).map(m => [m.id, m]));
+  // 회원 목록은 화면마다 쓰므로 1분 동안 기억해 둔다(회원이 500명이어도 매번 다 받지 않게). 회원이 바뀌는 동작 뒤엔 바로 비운다.
+  const MEMBER_TTL = 60_000;
+  let memCache = null;
+  const fetchMembers = async () => new Map((await withFaces((await allRows(() => sb.from('members').select('id, nickname, grade, cls, rank, role, status, created_at, avatar').order('created_at'))).map(mem))).map(m => [m.id, m]));
+  const memberMap = async () => {
+    if (memCache && now() - memCache.at < MEMBER_TTL) return new Map(await memCache.p);
+    const p = fetchMembers();
+    memCache = { at: now(), p };
+    p.catch(() => { if (memCache?.p === p) memCache = null; });
+    return new Map(await p);
+  };
+  const dropMembers = () => { memCache = null; };
+  const changesMembers = fn => async (...a) => { try { return await fn(...a); } finally { dropMembers(); } };
   const sign = async paths => {
     if (!paths.length) return new Map();
     const { data, error } = await sb.storage.from(BUCKET).createSignedUrls(paths, SIGN_SECONDS);
     if (error) return new Map();
     return new Map(data.filter(d => d.signedUrl).map(d => [d.path, d.signedUrl]));
   };
-  const removePhotos = async paths => { if (paths?.length) await sb.storage.from(BUCKET).remove(paths); };
+  const removePhotos = async paths => {
+    if (!paths?.length) return;
+    const { error } = await sb.storage.from(BUCKET).remove(paths);
+    if (error) throw new Error(error.message || '사진을 지우지 못했어요');
+  };
+  // 서버가 지울 사진 대기열(photo_delete_queue)에 넣어 둔 경로: 지우고 나서 대기열을 비운다. 실패하면 다음에 앱을 열 때 다시.
+  const dropPhotos = async paths => {
+    const list = (paths || []).filter(Boolean);
+    if (!list.length) return;
+    try { await removePhotos(list); await call('photo_queue_done', { p_paths: list }); } catch { /* 대기열에 남아 다음에 다시 */ }
+  };
   // 회원 폴더의 사진을 전부 지움(숨긴 글·올리다 실패한 사진 포함). 실패하면 멈춘다.
   const clearFolder = async memberId => {
     for (;;) {
@@ -180,7 +203,7 @@ export async function createSupa({ url, key, client } = {}) {
           const keep = keepPhotos == null && !paths.length ? null : [...(keepPhotos || []), ...paths];
           const r = await call('update_workout', { p_post_id: postId, p_kind: kind, p_unit: unit || null, p_amount: Number(amount), p_intensity: Number(intensity),
             p_memo: memo, p_photos: keep, p_date: date, p_items: items, p_parts: parts?.length ? parts : null });
-          if (r?.removed_photos?.length) await removePhotos(r.removed_photos).catch(() => {});
+          if (r?.removed_photos?.length) await dropPhotos(r.removed_photos);
           return api.posts.get(postId);
         } catch (e) {
           await removePhotos(paths).catch(() => {});
@@ -207,6 +230,7 @@ export async function createSupa({ url, key, client } = {}) {
         const r = await call('register', { join_code: String(joinCode), nickname, pin: String(pin), grade, cls, rank: rank || '' });
         if (r?.error) fail(r.error);
         meCache = mem(r);
+        dropMembers();
         return meCache;
       },
       async login({ nickname, pin }) {
@@ -215,18 +239,20 @@ export async function createSupa({ url, key, client } = {}) {
         meCache = mem(r);
         return meCache;
       },
-      async logout() { await call('logout'); meCache = null; },
+      async logout() { await call('logout'); meCache = null; dropMembers(); },
       async me() { meCache = (await withFaces([mem(await call('me'))]))[0]; return meCache; },
       // 프로필 사진: 새 사진을 올리고 → 서버에 경로 저장 → 예전 사진 파일 지우기. null 이면 글자로 되돌림
       async setAvatar(blob) {
         const [path] = blob ? await upload([blob]) : [null];
         let r;
         try { r = await call('set_avatar', { p_path: path }); } catch (e) { if (path) await removePhotos([path]).catch(() => {}); throw e; }
-        if (r.old) await removePhotos([r.old]).catch(() => {});
+        if (r.old) await dropPhotos([r.old]);
+        dropMembers();
         meCache = (await withFaces([mem(r.member)]))[0];
         return meCache;
       },
       async updateProfile({ nickname, grade, cls, rank }) {
+        dropMembers();
         meCache = (await withFaces([mem(await call('update_profile', { p_nickname: nickname ?? null, p_grade: grade ?? null, p_cls: cls ?? null, p_rank: rank ?? null }))]))[0];
         return meCache;
       },
@@ -241,6 +267,7 @@ export async function createSupa({ url, key, client } = {}) {
         await clearFolder(await myId());
         await call('withdraw');
         meCache = null;
+        dropMembers();
       },
     },
 
@@ -292,13 +319,15 @@ export async function createSupa({ url, key, client } = {}) {
       remove: entryId => call('remove_entry', { entry_id: entryId }),
       async update(entryId, { amount, memo = '' }) { return entry(await call('update_entry', { p_entry_id: entryId, p_amount: Number(amount), p_memo: memo })); },
       // 챌린지는 최대 100일이라 from 100일 전부터면 점수가 정확하다. 그 전의 연속 기록은 서버가 센 seeds 로 이어 센다.
-      async range({ from, to }) {
+      // lookback: 순위를 앱에서 셀 때만 100일(순위는 leaderboard 가 서버에서 센다). member: 한 사람 기록만.
+      async range({ from, to, lookback = 100, member = null }) {
         const day = n => new Date(Date.parse(`${from}T00:00:00Z`) + n * 86400e3).toISOString().slice(0, 10);
-        const lo = day(-100);
+        const lo = day(-lookback);
+        const only = q => (member ? q.eq('member_id', member) : q);
         const [members, parts, ents, seeds] = await Promise.all([
           memberMap(),
-          allRows(() => sb.from('participations').select('*, challenges(*)').eq('status', 'active').gte('start_date', day(-200)).order('created_at')),
-          allRows(() => sb.from('entries').select('*').gte('date', lo).lte('date', to).order('date')),
+          allRows(() => only(sb.from('participations').select('*, challenges(*)').eq('status', 'active').gte('start_date', day(-200))).order('created_at')),
+          allRows(() => only(sb.from('entries').select('*').gte('date', lo).lte('date', to)).order('date')),
           call('streak_seeds', { lo }),
         ]);
         const approved = [...members.values()].filter(m => m.status === 'approved');
@@ -315,7 +344,15 @@ export async function createSupa({ url, key, client } = {}) {
           ps.push(p);
         }
         const partIds = new Set(ps.map(p => p.id));
-        return { members: approved, parts: ps, entries: ents.filter(e => partIds.has(e.participation_id)).map(entry), challenges: [...chById.values()], seeds: { date: day(-101), byMember: seeds || {} } };
+        return { members: approved, parts: ps, entries: ents.filter(e => partIds.has(e.participation_id)).map(entry), challenges: [...chById.values()], seeds: { date: day(-lookback - 1), byMember: seeds || {} } };
+      },
+      // 순위: 서버가 센 결과만 받는다. 서버 SQL을 아직 안 올렸으면 예전처럼 기록을 받아 앱에서 센다.
+      async leaderboard({ from, to, cls = null }) {
+        try { return await call('leaderboard_between', { p_from: from, p_to: to, p_cls: cls || null }); } catch (e) {
+          if (!e.oldServer) throw e;
+          const r = await api.entries.range({ from, to });
+          return leaderboard(r.members, r.challenges, r.parts, r.entries, { from, to, cls: cls || undefined, seeds: r.seeds }).map(x => ({ memberId: x.memberId, points: x.points, rank: x.rank }));
+        }
       },
     },
 
@@ -361,7 +398,7 @@ export async function createSupa({ url, key, client } = {}) {
       },
       async comment(postId, text) { const r = await call('add_comment', { post_id: postId, p_text: text }); return comment(r, await memberMap()); },
       removeComment: id => call('remove_comment', { comment_id: id }),
-      async remove(postId) { await removePhotos(await call('remove_post', { post_id: postId })); },
+      async remove(postId) { await dropPhotos(await call('remove_post', { post_id: postId })); },
       report: (postId, reason = '') => call('report_post', { post_id: postId, reason }),
       photoUrl: async u => u,
     },
@@ -396,8 +433,9 @@ export async function createSupa({ url, key, client } = {}) {
       // 사진 파일부터 지운다(글이 있어야 프로필 주인도 남이 올린 사진을 지울 수 있다)
       async remove(guestId) {
         const [g] = await rows(sb.from('guestbook').select('photo').eq('id', guestId));
-        if (g?.photo) await removePhotos([g.photo]).catch(() => {});
+        const gone = g?.photo ? await removePhotos([g.photo]).then(() => true, () => false) : false;
         await call('remove_guest', { guest_id: guestId });
+        if (gone) await call('photo_queue_done', { p_paths: [g.photo] }).catch(() => {});
       },
     },
 
@@ -433,11 +471,25 @@ export async function createSupa({ url, key, client } = {}) {
       markRead: () => call('mark_notifs_read'),
     },
 
+    photos: {
+      // 지우지 못하고 남은 사진(서버 대기열)을 조용히 지운다. 앱을 열 때 한 번. 지운 개수를 돌려준다.
+      async flush() {
+        let paths;
+        try { paths = await call('photo_queue_take'); } catch { return 0; }
+        if (!paths?.length) return 0;
+        try { await removePhotos(paths); await call('photo_queue_done', { p_paths: paths }); return paths.length; } catch { return 0; }
+      },
+    },
+
     admin: {
-      approve: (memberId, ok) => call('admin_approve', { member_id: memberId, ok }),
+      approve: changesMembers((memberId, ok) => call('admin_approve', { member_id: memberId, ok })),
       resetPin: (memberId, pin) => call('admin_reset_pin', { member_id: memberId, new_pin: String(pin) }),
-      async removeMember(memberId) { await call('admin_remove_member', { member_id: memberId }); await clearFolder(memberId).catch(() => {}); },
-      setRole: (memberId, makeCoach) => call('admin_set_role', { member_id: memberId, make_coach: !!makeCoach }),
+      removeMember: changesMembers(async memberId => {
+        await call('admin_remove_member', { member_id: memberId });
+        await clearFolder(memberId).catch(() => {});
+        api.photos.flush().catch(() => {});   // 이미 지운 폴더의 대기열도 비운다
+      }),
+      setRole: changesMembers((memberId, makeCoach) => call('admin_set_role', { member_id: memberId, make_coach: !!makeCoach })),
       getJoinCode: () => call('admin_get_join_code'),
       setJoinCode: code => call('admin_set_join_code', { code }),
       todayStatus: () => call('admin_today_status'),

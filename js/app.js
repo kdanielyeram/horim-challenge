@@ -67,6 +67,8 @@ if (!offline && me?.status === 'approved') {
   if (opened) setTimeout(openNotifs, splash ? 300 : 450);
   else setTimeout(() => draft.resume(), splash ? 300 : 450);
   refreshPush();   // 알림을 켜 둔 폰이면 주소를 다시 맡긴다
+  // 지우다 실패해 남은 사진(사범은 모두, 회원은 내 것)을 화면이 다 뜬 뒤 조용히 지운다
+  setTimeout(() => api.photos?.flush().catch(() => {}), 5000);
 }
 api.onRemoteChange?.(() => { if (document.visibilityState === 'visible') changed(); });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') changed(); });

@@ -702,3 +702,20 @@ test('demo: changing the PIN locks after repeated wrong old PINs', async () => {
   await assert.rejects(api.auth.changePin('0000', '3333'), /잠겼어요/);
   await assert.rejects(api.auth.changePin('2222', '3333'), /잠겼어요/);
 });
+
+test('demo leaderboard gives the same result as the app formula over the same records', async () => {
+  const { leaderboard } = await import('../js/core/scoring.js');
+  const { api } = await setup();
+  await api.auth.login({ nickname: '민준', pin: '2222' });
+  const ch = await api.challenges.create({ ...daily }, { inviteIds: [], startOption: 'today' });
+  const [{ part }] = (await api.challenges.myParticipations()).filter(x => x.ch.id === ch.id);
+  await api._debugSetStart(part.id, '2026-12-16');
+  for (const d of ['2026-12-17', '2026-12-18', '2026-12-19', '2026-12-20']) await api.entries.add({ partId: part.id, date: d, amount: 30 });
+  for (const [from, to, cls] of [['2026-12-01', '2026-12-31'], ['2026-12-19', '2026-12-20', '입시반'], ['2026-12-20', '2026-12-20', '성인']]) {
+    const r = await api.entries.range({ from, to });
+    const want = leaderboard(r.members, r.challenges, r.parts, r.entries, { from, to, cls, seeds: r.seeds }).map(x => ({ memberId: x.memberId, points: x.points, rank: x.rank }));
+    assert.deepEqual(await api.entries.leaderboard({ from, to, cls }), want);
+  }
+  assert.ok((await api.entries.leaderboard({ from: '2026-12-01', to: '2026-12-31' }))[0].points > 0);
+  assert.equal(await api.photos.flush(), 0);   // 데모는 지울 사진이 남지 않는다
+});
