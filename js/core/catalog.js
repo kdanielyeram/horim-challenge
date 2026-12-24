@@ -242,11 +242,22 @@ export function partsTotal(parts) {
   const amount = parts.filter(p => base(p.unit) === unit).reduce((t, p) => t + p.amount * (p.sets || 1), 0);
   return { unit, amount: unit === 'km' ? r1(amount) : amount };
 }
+// 러닝 계열은 이름이 달라도 한 덩어리로 친다: 러닝 챌린지에 트레드밀 기록도 들어간다 (supabase/schema.sql _is_run 과 같음)
+export const RUN_FAMILY = ['러닝', '트레드밀', '인터벌 달리기', '걷기'];
+// 챌린지에 셀 종목 줄. '러닝' 종류로 올린 기록은 세부 종목이 없거나 내가 추가한 이름이어도 러닝으로 친다(run 표시). (schema.sql _work_parts 와 같음)
+export function workParts(w) {
+  const run = w?.kind === 'run';
+  if (Array.isArray(w?.parts) && w.parts.length) return run ? w.parts.map(p => ({ ...p, run: true })) : w.parts;
+  return run && Number(w.amount) > 0 ? [{ name: '러닝', unit: w.unit, amount: Number(w.amount), sets: 1, run: true }] : [];
+}
+export const sameExercise = (exercise, p) => {
+  const a = String(exercise || '').trim(), b = String(p?.name || '').trim();
+  return a === b || (RUN_FAMILY.includes(a) && (p?.run === true || RUN_FAMILY.includes(b)));
+};
 // 일반 기록 → 진행 중인 챌린지 몫 (supabase/schema.sql _share 와 같은 규칙)
-// 같은 종목 이름 + 맞는 세는 방식만 더한다. 횟수 챌린지는 무게 운동 횟수도 치고, 무게 챌린지는 정한 무게 이상만 친다.
+// 같은 종목(러닝 계열은 한 덩어리) + 맞는 세는 방식만 더한다. 횟수 챌린지는 무게 운동 횟수도 치고, 무게 챌린지는 정한 무게 이상만 친다.
 export function challengeShare(ch, parts) {
-  const name = String(ch?.exercise || '').trim();
-  const same = (Array.isArray(parts) ? parts : []).filter(p => String(p?.name || '').trim() === name);
+  const same = (Array.isArray(parts) ? parts : []).filter(p => sameExercise(ch?.exercise, p));
   if (!same.length) return 0;
   if (ch.unit === 'done') return 1;
   const fits = p => (ch.unit === 'reps' ? p.unit === 'reps' || p.unit === 'kg'

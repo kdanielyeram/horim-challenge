@@ -727,15 +727,30 @@ end $$;
 
 -- 일반 운동 기록이 챌린지에 주는 몫 (js/core/catalog.js challengeShare 와 같은 규칙)
 -- 같은 종목 이름 + 맞는 세는 방식만. 횟수 챌린지는 무게 운동 횟수도 치고, 무게 챌린지는 정한 무게 이상만 친다.
+-- 러닝 계열은 이름이 달라도 한 덩어리로 친다 (js/core/catalog.js RUN_FAMILY 와 같음)
+create or replace function _is_run(nm text) returns boolean language sql immutable as
+$$ select coalesce(trim(nm) in ('러닝', '트레드밀', '인터벌 달리기', '걷기'), false) $$;
+-- 챌린지에 셀 종목 줄. '러닝' 종류로 올린 기록은 세부 종목이 없거나 내가 추가한 이름이어도 러닝으로 친다(run 표시). 셀 것이 없으면 null
+create or replace function _work_parts(w jsonb) returns jsonb language sql immutable set search_path = public, extensions as $$
+  select case
+    when jsonb_typeof(w->'parts') = 'array' and jsonb_array_length(w->'parts') > 0 then
+      case when w->>'kind' = 'run' then (select jsonb_agg(x || '{"run": true}' order by o) from jsonb_array_elements(w->'parts') with ordinality t(x, o)) else w->'parts' end
+    when w->>'kind' = 'run' and (w->>'amount')::numeric > 0 then
+      jsonb_build_array(jsonb_build_object('name', '러닝', 'unit', w->>'unit', 'amount', (w->>'amount')::numeric, 'sets', 1, 'run', true))
+  end
+$$;
+create or replace function _same_exercise(ex text, x jsonb) returns boolean language sql immutable set search_path = public, extensions as
+$$ select coalesce(trim(x->>'name') = trim(ex), false) or (_is_run(ex) and (coalesce((x->>'run')::boolean, false) or _is_run(x->>'name'))) $$;
+
 create or replace function _share(c challenges, parts jsonb) returns numeric language sql immutable set search_path = public, extensions as $$
   select case
     when jsonb_typeof(parts) is distinct from 'array'
-      or not exists (select 1 from jsonb_array_elements(parts) x where trim(x->>'name') = trim(c.exercise)) then 0
+      or not exists (select 1 from jsonb_array_elements(parts) x where _same_exercise(c.exercise, x)) then 0
     when c.unit = 'done' then 1
     else (select case when c.unit = 'km' then round(coalesce(sum(v), 0), 1) else round(coalesce(sum(v), 0)) end from (
       select (x->>'amount')::numeric * case when x->>'unit' = 'km' then 1 else coalesce((x->>'sets')::numeric, 1) end as v
       from jsonb_array_elements(parts) x
-      where trim(x->>'name') = trim(c.exercise)
+      where _same_exercise(c.exercise, x)
         and case c.unit when 'reps' then x->>'unit' in ('reps', 'kg')
                         when 'kg' then x->>'unit' = 'kg' and (x->>'weight')::numeric >= coalesce(c.weight, 0)
                         else x->>'unit' = c.unit end) t)
@@ -873,7 +888,7 @@ end $$;
 -- 일반 기록 한 개를 그날 진행 중인 내 챌린지에 넣는다(같은 종목 · 맞는 세는 방식). 피드 글은 따로 만들지 않는다.
 -- 누적형은 그 몫만큼, 매일형은 그날 그 기록까지의 일반 기록을 합쳐 하루 목표를 채웠을 때 완료로. 넣은 목록을 돌려준다.
 create or replace function _count_post(p posts, tell boolean) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
-declare pts jsonb := p.workout->'parts'; d date := p.work_date; q participations; c challenges; sh numeric; ea numeric; dn numeric; cnt jsonb := '[]';
+declare pts jsonb := _work_parts(p.workout); d date := p.work_date; q participations; c challenges; sh numeric; ea numeric; dn numeric; cnt jsonb := '[]';
 begin
   if jsonb_typeof(pts) is distinct from 'array' or jsonb_array_length(pts) = 0 or d is null then return cnt; end if;
   for q in select * from participations x where x.member_id = p.member_id and x.status = 'active' and x.start_date <= d order by x.created_at loop
@@ -882,7 +897,7 @@ begin
     if c.mode = 'daily' then
       select coalesce(sum(x.amount), 0) into dn from entries x where x.participation_id = q.id and x.date = d;
       continue when dn >= _daily_amount(c);
-      select coalesce(sum(_share(c, x.workout->'parts')), 0) into sh from posts x
+      select coalesce(sum(_share(c, _work_parts(x.workout))), 0) into sh from posts x
         where x.member_id = p.member_id and x.work_date = d and x.created_at <= p.created_at;
       continue when sh < _daily_amount(c);
       ea := _daily_amount(c);
@@ -903,7 +918,7 @@ declare p posts; cnt jsonb;
 begin
   if mid is null or d is null then return; end if;
   delete from entries e using posts x where e.post_id = x.id and x.member_id = mid and x.work_date = d;
-  for p in select * from posts x where x.member_id = mid and x.work_date = d and x.workout ? 'parts' order by x.created_at, x.id loop
+  for p in select * from posts x where x.member_id = mid and x.work_date = d and _work_parts(x.workout) is not null order by x.created_at, x.id loop
     cnt := _count_post(p, false);
     update posts set workout = (workout - 'counted') || case when jsonb_array_length(cnt) > 0 then jsonb_build_object('counted', cnt) else '{}' end
       where id = p.id;
@@ -998,7 +1013,7 @@ begin
   if p.id is null then raise exception '글을 찾을 수 없어요'; end if;
   if p.member_id <> m.id and m.role <> 'coach' then raise exception '본인 글만 지울 수 있어요'; end if;
   delete from posts where id = p.id;
-  if p.workout ? 'parts' then perform _recount_day(p.member_id, p.work_date); end if;   -- 그날 합쳐 채운 매일 목표도 다시 센다
+  if _work_parts(p.workout) is not null then perform _recount_day(p.member_id, p.work_date); end if;   -- 그날 합쳐 채운 매일 목표도 다시 센다
   perform _queue_photos(p.photos);
   return p.photos;
 end $$;
@@ -1404,7 +1419,7 @@ begin
 end $$;
 
 -- 서버 설정 버전 (앱의 js/version.js SCHEMA_VERSION 과 같아야 한다). 낮으면 앱이 사범님께 이 파일을 다시 실행하라고 알려 준다.
-create or replace function schema_version() returns int language sql immutable as $$ select 29 $$;
+create or replace function schema_version() returns int language sql immutable as $$ select 30 $$;
 
 revoke all on all functions in schema public from public, anon;
 grant execute on all functions in schema public to authenticated;

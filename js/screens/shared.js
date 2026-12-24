@@ -4,7 +4,7 @@ import { router } from '../ui/router.js';
 import { sheet, stamp, toast, spring, shake, busy, drawCheck } from '../ui/motion.js';
 import { esc, on, avatar } from '../ui/dom.js';
 import { todayKST, addDays, backfillChoices, canRecordOn, labelOf, recordDate } from '../core/dates.js';
-import { describe, goalText, dailyAmount, fmtAmount, categoryOf, WORKOUT_KINDS, workoutKind, intensityColor, INTENSITY_MAX, INTENSITY_MID, itemsFor, MAX_ITEMS, recordUnits, partUnits, normParts, partsTotal } from '../core/catalog.js';
+import { describe, goalText, dailyAmount, fmtAmount, categoryOf, WORKOUT_KINDS, workoutKind, intensityColor, INTENSITY_MAX, INTENSITY_MID, itemsFor, MAX_ITEMS, recordUnits, partUnits, normParts, partsTotal, workParts, sameExercise } from '../core/catalog.js';
 import { prepare, readable, MAX_PHOTOS } from '../ui/image.js';
 import { cropImage } from '../ui/cropper.js';
 import { createMyExercises } from '../core/myex.js';
@@ -135,7 +135,7 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
   let usedLast = false;
   // 그날 내 다른 일반 기록(매일 챌린지는 그날 기록을 합쳐 본다) — 열리고 나서 받아 온다
   let myPosts = [];
-  const priorFor = d => myPosts.filter(p => p.workDate === d && p.workout?.parts?.length && p.id !== editPost?.id).map(p => p.workout.parts);
+  const priorFor = d => myPosts.filter(p => p.workDate === d && p.id !== editPost?.id).map(p => workParts(p.workout)).filter(x => x.length);
   const ed = editing ? editDrafts.get(editKey) : null;   // 저장 안 하고 닫았던 고치기
   if (ed) ({ kind, curDate, amount, mins, secs, level, picked, unit, pv, cmode, cper, csets, memo } = ed);
 
@@ -189,10 +189,18 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
     return { add: `${t} +${fmtAmount(r.unit, r.amount)} 반영`, complete: `${t} 오늘 목표 달성!`, short: `${t} 하루 목표까지 ${fmtAmount(u, r.left)} 남아요`,
       already: `${t} 이 날은 이미 완료했어요`, mismatch: `${t} 세는 방식이나 무게가 달라 더해지지 않아요`, empty: `${t} 숫자를 적으면 얼마나 더해지는지 보여요` }[r.state];
   };
+  // 지금 적는 것을 챌린지에 셀 종목 줄로. 러닝은 세부 종목을 안 골라도 러닝으로 친다.
+  const linkParts = () => {
+    if (picked.length) return workParts({ kind, parts: partsOf() });
+    if (kind !== 'run') return [];
+    const u = curUnit();
+    return [{ name: '러닝', unit: u, amount: u === 'sec' ? (Number(mins) || 0) * 60 + (Number(secs) || 0) : amount, sets: 1, run: true }];
+  };
   const linkedHtml = () => {
-    const ls = all.filter(x => isActiveOn(x.part, x.ch, curDate) && picked.includes(String(x.ch.exercise || '').trim()));
+    const lp = linkParts();
+    const ls = all.filter(x => isActiveOn(x.part, x.ch, curDate) && lp.some(p => sameExercise(x.ch.exercise, p)));
     if (!ls.length) return '<div class="rec-linked-box"></div>';
-    const rows = linkPreview(ls.map(x => ({ ch: x.ch, entries: x.entries })), partsOf(), { date: curDate, prior: priorFor(curDate), skipPostId: editPost?.id });
+    const rows = linkPreview(ls.map(x => ({ ch: x.ch, entries: x.entries })), lp, { date: curDate, prior: priorFor(curDate), skipPostId: editPost?.id });
     return `<div class="rec-linked-box"><div class="rec-linked" aria-live="polite">🔥 저장하면 챌린지에도 반영돼요${rows.map(r => `<p class="rl rl-${r.state}">${linkLine(r)}</p>`).join('')}</div></div>`;
   };
   const refreshLinked = () => { const b = body.querySelector('.rec-linked-box'); if (b) b.outerHTML = linkedHtml(); };
@@ -214,7 +222,7 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
              <div class="quick">${[1, 3, 5, 10].map(n => `<button data-add="${n}">+${n}km</button>`).join('')}</div>`
           : `<div class="rec-amount"><input name="mins" type="number" inputmode="numeric" min="0" max="600" placeholder="0" value="${esc(mins)}" aria-label="분"><span>분</span>
                <input name="secs" type="number" inputmode="numeric" min="0" max="59" placeholder="00" value="${esc(secs)}" aria-label="초" class="sec"><span>초</span></div>
-             <div class="quick">${[1, 5, 10, 30].map(n => `<button data-addmin="${n}">+${n}분</button>`).join('')}<button data-addsec="30">+30초</button></div>`);
+             <div class="quick">${[1, 5, 10, 30].map(n => `<button data-addmin="${n}">+${n}분</button>`).join('')}<button data-addsec="30">+30초</button></div>`) + linkedHtml();
   };
   // 챌린지(누적형) 숫자 칸: 횟수만 적거나, 세트 × 횟수로 적으면 곱해서 넣는다(거리는 그대로)
   const chWord = u => (u === 'sec' ? '초' : u === 'km' ? 'km' : '회');
@@ -343,13 +351,14 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
     spring(mi.parentElement, {}, { transform: t => `scale(${1.04 - 0.04 * t})` });
   };
   const clockNow = () => (Number(body.querySelector('[name=mins]')?.value) || 0) * 60 + (Number(body.querySelector('[name=secs]')?.value) || 0);
-  on(body, '[data-addmin]', 'click', (e, b) => setClock(clockNow() + Number(b.dataset.addmin) * 60));
-  on(body, '[data-addsec]', 'click', (e, b) => setClock(clockNow() + Number(b.dataset.addsec)));
+  on(body, '[data-addmin]', 'click', (e, b) => { setClock(clockNow() + Number(b.dataset.addmin) * 60); if (kind === 'run') { keep(); refreshLinked(); } });
+  on(body, '[data-addsec]', 'click', (e, b) => { setClock(clockNow() + Number(b.dataset.addsec)); if (kind === 'run') { keep(); refreshLinked(); } });
   body.addEventListener('change', e => { if (e.target.name === 'secs' && Number(e.target.value) > 59) setClock(clockNow()); });
   on(body, '[data-pu]', 'click', (e, b) => { const v = pv[b.dataset.pn] ||= {}; if (v.unit !== b.dataset.pu) { v.unit = b.dataset.pu; paintAmount(); } });
   body.addEventListener('input', e => {
     const t = e.target;
     if (t.dataset?.pf) { (pv[t.dataset.pn] ||= {})[t.dataset.pf] = t.value; refreshLinked(); }
+    if (['amount', 'mins', 'secs'].includes(t.name) && kind === 'run') { keep(); refreshLinked(); }
     if (t.name === 'cper' || t.name === 'csets') {   // 세트 × 횟수 = 합계를 바로 보여 준다
       keep();
       const x = all.find(a => a.part.id === curPart), b = body.querySelector('.ch-total');
@@ -374,7 +383,7 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
   on(body, '[data-unit]', 'click', (e, b) => { keep(); const before = curUnit(); unit = b.dataset.unit; if (before !== 'sec' && unit !== 'sec' && before !== unit) amount = ''; paintAmount(); });
   on(body, '[data-part]', 'click', (e, b) => { keep(); curPart = b.dataset.part; amount = cper = csets = ''; paint(); });
   on(body, '[data-level]', 'click', (e, b) => { keep(); level = Number(b.dataset.level); paint(); });
-  on(body, '[data-add]', 'click', (e, b) => { const i = body.querySelector('[name=amount]'); i.value = Math.round(((Number(i.value) || 0) + Number(b.dataset.add)) * 10) / 10; spring(i, {}, { transform: t => `scale(${1.04 - 0.04 * t})` }); });
+  on(body, '[data-add]', 'click', (e, b) => { const i = body.querySelector('[name=amount]'); i.value = Math.round(((Number(i.value) || 0) + Number(b.dataset.add)) * 10) / 10; if (kind === 'run') { keep(); refreshLinked(); } spring(i, {}, { transform: t => `scale(${1.04 - 0.04 * t})` }); });
   on(body, '[data-rm]', 'click', (e, b) => { e.stopPropagation(); keep(); const [p] = photos.splice(Number(b.dataset.rm), 1); if (!p.existing) URL.revokeObjectURL(p.url); paint(); savePhotos(); });
   // 사진: 고르면 하나씩 '사진 맞추기'(자르기) 화면을 거친다. 올린 뒤에도 눌러서 다시 맞출 수 있다.
   on(body, '[data-recedit]', 'click', async (e, b) => {
