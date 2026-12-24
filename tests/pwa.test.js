@@ -63,3 +63,20 @@ test('the app frame is pinned to the screen and the page itself never scrolls (t
   assert.doesNotMatch(css, /#app \{[^}]*height: 100dvh/);
   assert.match(css, /html, body \{[^}]*overflow: hidden;/);
 });
+
+test('security: only this app\'s own scripts run, and it only talks to our server', async () => {
+  const { createHash } = await import('node:crypto');
+  const html = readFileSync(new URL('index.html', root), 'utf8');
+  const csp = html.match(/Content-Security-Policy" content="([^"]+)"/)[1];
+  const url = readFileSync(new URL('js/config.js', root), 'utf8').match(/SUPABASE_URL = '([^']*)'/)[1];
+  for (const [, code] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) assert.ok(csp.includes(`'sha256-${createHash('sha256').update(code).digest('base64')}'`), '페이지 안 스크립트를 고쳤으면 CSP 의 sha256 도 바꿔야 한다');
+  assert.doesNotMatch(csp.match(/script-src[^;]*/)[0], /unsafe|https:|\*/);
+  assert.ok(csp.includes(url) && csp.includes(url.replace('https:', 'wss:')), '서버 주소가 CSP 에 있어야 한다');
+});
+
+test('fix: the logo turns light only on a dark screen (chosen in the app or following the phone)', () => {
+  const css = readFileSync(new URL('css/components.css', root), 'utf8');
+  assert.match(css, /:root\[data-theme="dark"\] :is\(\.onb-logo, \.dark-logo-invert\) \{ filter: invert/);
+  assert.match(css, /@media \(prefers-color-scheme: dark\) \{ :root:not\(\[data-theme="light"\]\) :is\(\.onb-logo, \.dark-logo-invert\) \{ filter: invert/);
+  assert.doesNotMatch(css, /, \.dark-logo-invert \{ filter/, '밝은 화면에서 검은 로고가 하얗게 사라졌었다');
+});

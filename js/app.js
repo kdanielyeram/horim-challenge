@@ -11,6 +11,7 @@ import { showOffline } from './ui/offline.js';
 import { syncBarColor, watchBarColor } from './ui/theme.js';
 import { setupPullToRefresh } from './ui/pull.js';
 import { toast } from './ui/motion.js';
+import { dojang, cleanSlug } from './core/dojang.js';
 import { backLog } from './ui/router.js';
 
 // 안전망: 어디선가 예상 못 한 오류가 나도 '눌렀는데 아무 일도 없는' 화면이 되지 않게 알려 준다
@@ -36,6 +37,10 @@ setupPullToRefresh(undefined, async () => {
 });
 if (api.mode === 'demo') document.getElementById('demo-ribbon').classList.remove('hidden');
 
+// 지점 가입 링크(?d=horim-sinlim)로 열었으면 그 도장을 기억한다. 이미 로그인한 폰이면 내 도장을 바꾸지 않는다.
+const query = new URLSearchParams(location.search);
+const linked = cleanSlug(query.get('d'));
+
 registerOnboarding();
 registerScreens();
 
@@ -56,12 +61,14 @@ let me, offline = api.mode === 'offline';
 if (!offline) {
   try { [me] = await Promise.all([refreshMe(), held]); } catch { offline = true; }
 } else await held;
+if (!offline && linked && !me) dojang().set(linked);
 if (offline) showOffline(); else router.start(rootFor(me));
+if (!offline && linked && me?.dojang && me.dojang !== linked) toast(`${me.dojangName}에 로그인돼 있어요. 다른 도장은 로그아웃한 뒤 링크를 다시 열어 주세요`, 4500);
 // 쓰던 팝업이 열린 채 앱이 꺼졌으면(홈 버튼 뒤 정리됨 등) 그 팝업을 다시 열어 이어 쓰게 한다
 // 폰 알림을 눌러 열었으면 알림 목록으로. 앱이 이미 열려 있을 땐 서비스 워커가 메시지로 알려 준다.
 const openNotifs = () => { if (state.me?.status === 'approved') router.go('notifs'); };
-const opened = new URLSearchParams(location.search).get('open') === 'notifs';
-if (opened) history.replaceState(history.state, '', location.pathname);
+const opened = query.get('open') === 'notifs';
+if (opened || (query.has('d') && !offline)) history.replaceState(history.state, '', location.pathname);
 navigator.serviceWorker?.addEventListener('message', e => { if (e.data?.horim === 'open' && e.data.to === 'notifs') openNotifs(); });
 if (!offline && me?.status === 'approved') {
   if (opened) setTimeout(openNotifs, splash ? 300 : 450);

@@ -12,9 +12,24 @@ window.__signup = async function signup() {
   if (!document.getElementById('tabbar').classList.contains('hidden')) return issues;   // 이미 가입한 상태(두 번째 검사)
   if (!await until(() => top()?.dataset.screen === 'welcome', '처음 화면')) return issues;
   audit('처음 화면');
+  // 도장 바꾸기: 없는 도장이면 알려 주고, 앱 링크를 붙여 넣으면 1호점
+  if (!await until(() => q('.place-name')?.textContent.trim(), '도장 이름')) return issues;
+  q('[data-act=place]').click();
+  const box = () => document.querySelector('#sheet-root .sheet');
+  if (await until(() => box()?.querySelector('[name=place]'), '도장 바꾸기 창')) {
+    await w(500); audit('도장 바꾸기');
+    const put = v => { box().querySelector('[name=place]').value = v; box().querySelector('.btn.primary').click(); };
+    put('no-such-dojang'); await w(300);
+    if (!box()?.querySelector('.err-text').textContent.trim()) issues.push('[가입] 없는 도장인데 안내가 없음');
+    put(location.origin + '/');
+    await until(() => !box(), '도장 바꾸기 창 닫힘');
+    await w(300);
+  }
   q('[data-go=join-code]').click();
   if (!await until(() => top()?.dataset.screen === 'join-code', '가입 코드 화면')) return issues;
   await w(400); audit('가입 코드');
+  q('[data-act=next]').click(); await w(200);
+  if (!q('.err-text').textContent.trim()) issues.push('[가입] 코드를 비우고 눌러도 안내가 없음');
   // 틀린 코드는 막아야 한다
   q('[name=code]').value = 'ZZZZ'; q('[data-act=next]').click(); await w(600);
   if (top()?.dataset.screen !== 'join-code') issues.push('[가입] 틀린 코드인데 다음으로 넘어감');

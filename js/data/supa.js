@@ -1,5 +1,6 @@
 // Supabase 백엔드. local.js 와 같은 인터페이스.
 // 쓰기는 전부 supabase/schema.sql 의 RPC 함수로, 읽기는 RLS 로 보호된 테이블에서.
+import { DEFAULT_DOJANG, dojang as sharedDojang } from '../core/dojang.js';
 import { feedMatch } from '../core/catalog.js';
 import { rememberFaces } from '../core/faces.js';
 import { todayKST } from '../core/dates.js';
@@ -21,7 +22,7 @@ async function loadClientLib() {
 }
 
 const num = v => (v == null ? null : Number(v));
-const mem = r => r && ({ id: r.id, nickname: r.nickname, grade: r.grade, cls: r.cls, rank: r.rank, role: r.role, status: r.status, createdAt: r.created_at ?? r.createdAt, avatar: r.avatar || null, avatarUrl: null });
+const mem = r => r && ({ id: r.id, nickname: r.nickname, grade: r.grade, cls: r.cls, rank: r.rank, role: r.role, status: r.status, createdAt: r.created_at ?? r.createdAt, avatar: r.avatar || null, avatarUrl: null, ...(r.dojang ? { dojang: r.dojang, dojangName: r.dojangName } : {}) });
 const chal = r => r && ({
   id: r.id, createdBy: r.created_by, title: r.title, category: r.category, exercise: r.exercise, side: r.side,
   unit: r.unit, mode: r.mode, perSet: num(r.per_set), sets: num(r.sets), weight: num(r.weight), target: num(r.target),
@@ -30,7 +31,7 @@ const chal = r => r && ({
 const part = r => r && ({ id: r.id, challengeId: r.challenge_id, memberId: r.member_id, status: r.status, startDate: r.start_date, invitedBy: r.invited_by });
 const entry = r => r && ({ id: r.id, participationId: r.participation_id, memberId: r.member_id, date: r.date, amount: Number(r.amount), memo: r.memo, late: r.late, createdAt: r.created_at, postId: r.post_id || null });
 
-export async function createSupa({ url, key, client, now = Date.now } = {}) {
+export async function createSupa({ url, key, client, now = Date.now, dojang = sharedDojang() } = {}) {
   const sb = client || (await loadClientLib()).createClient(url, key, { auth: { persistSession: true, autoRefreshToken: true } });
 
   // 기기마다 익명 세션 하나. 회원 정보는 서버의 devices 표가 이 세션과 회원을 이어 준다.
@@ -162,8 +163,18 @@ export async function createSupa({ url, key, client, now = Date.now } = {}) {
     }
   };
 
+  // 1호점은 도장 주소를 보내지 않는다 → 서버 SQL 을 아직 안 올렸어도 가입·로그인이 그대로 된다
+  const at = () => (dojang.get() === DEFAULT_DOJANG ? {} : { p_dojang: dojang.get() });
+  const settle = r => { if (r?.dojang) dojang.set(r.dojang); return mem(r); };   // 내 도장을 이 폰에 기억
+
   const api = {
     mode: 'server',
+    dojang: {
+      // 도장 이름·로고. 없는 도장이면 null, 서버가 예전이면 { slug, name: '' }
+      async info(slug = dojang.get()) {
+        try { return await call('dojang_info', { p_slug: slug }); } catch (e) { if (e.oldServer) return slug === DEFAULT_DOJANG ? { slug, name: '' } : null; throw e; }
+      },
+    },
     // 서버 설정 버전. 함수가 아예 없으면(아주 예전 설정) 0
     serverVersion: () => call('schema_version').then(Number).catch(() => 0),
     feedback: {
@@ -220,27 +231,37 @@ export async function createSupa({ url, key, client, now = Date.now } = {}) {
       },
     },
     auth: {
-      checkJoinCode: code => call('check_join_code', { code: String(code) }),
+      // 가입 코드(또는 사범 초대 코드) 확인. 맞으면 { coach, name }, 틀리면 null
+      async checkCode(code) {
+        let r;
+        try { r = await call('check_code', { code: String(code), ...at() }); } catch (e) {
+          if (!e.oldServer) throw e;
+          return (await call('check_join_code', { code: String(code) })) ? { coach: false, name: '' } : null;
+        }
+        if (r?.error) { if (/맞지 않아요/.test(r.error)) return null; fail(r.error); }
+        return { coach: !!r.coach, name: r.name || '' };
+      },
       async checkNickname({ joinCode, nickname }) {
-        const r = await call('check_nickname', { join_code: String(joinCode), nickname: String(nickname || '') });
+        const r = await call('check_nickname', { join_code: String(joinCode), nickname: String(nickname || ''), ...at() });
         if (r?.error) fail(r.error);
         return { ok: true };
       },
       async register({ joinCode, nickname, pin, grade, cls, rank }) {
-        const r = await call('register', { join_code: String(joinCode), nickname, pin: String(pin), grade, cls, rank: rank || '' });
+        const r = await call('register', { join_code: String(joinCode), nickname, pin: String(pin), grade, cls, rank: rank || '', ...at() });
         if (r?.error) fail(r.error);
-        meCache = mem(r);
+        meCache = settle(r);
         dropMembers();
         return meCache;
       },
       async login({ nickname, pin }) {
-        const r = await call('login', { nickname, pin: String(pin) });
+        const r = await call('login', { nickname, pin: String(pin), ...at() });
         if (r?.error) fail(r.error);
-        meCache = mem(r);
+        dropMembers();   // 같은 폰에서 다른 도장 회원으로 들어와도 앞 사람의 명단이 남지 않게
+        meCache = settle(r);
         return meCache;
       },
       async logout() { await call('logout'); meCache = null; dropMembers(); },
-      async me() { meCache = (await withFaces([mem(await call('me'))]))[0]; return meCache; },
+      async me() { meCache = (await withFaces([settle(await call('me'))]))[0]; return meCache; },
       // 프로필 사진: 새 사진을 올리고 → 서버에 경로 저장 → 예전 사진 파일 지우기. null 이면 글자로 되돌림
       async setAvatar(blob) {
         const [path] = blob ? await upload([blob]) : [null];

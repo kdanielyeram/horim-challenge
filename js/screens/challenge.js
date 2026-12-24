@@ -256,7 +256,7 @@ export function registerChallenge() {
       });
       on(el, '[data-delmy]', 'click', async (e, b) => {
         const name = b.dataset.delmy;
-        if (!(await confirm({ title: `'${name}' 지울까요?`, body: '내가 추가한 운동 목록에서만 빠져요. 이미 만든 챌린지는 그대로예요.', ok: '지우기', danger: true }))) return;
+        if (!(await confirm({ title: `'${esc(name)}' 지울까요?`, body: '내가 추가한 운동 목록에서만 빠져요. 이미 만든 챌린지는 그대로예요.', ok: '지우기', danger: true }))) return;
         my.remove(f('category').value, name);
         if (f('group').value === `my:${name}`) { f('exercise').value = ''; f('group').value = ''; }
         paintEx(); paintPreview(); d.save();

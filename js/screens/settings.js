@@ -10,6 +10,7 @@ import { relTime } from '../core/dates.js';
 import { state, refreshMe, isCoach } from '../state.js';
 import { changed, segControl } from './shared.js';
 import { enterApp } from './onboarding.js';
+import { joinLink } from '../core/dojang.js';
 import { cropImage } from '../ui/cropper.js';
 import { prepare, readable } from '../ui/image.js';
 import { openFeedback, openFeedbackInbox, INSTAGRAM } from './feedback.js';
@@ -214,6 +215,7 @@ export function registerSettings() {
         return list.length ? list.map(s => `<div class="status-cell ${s.done ? 'ok' : ''}">${esc(s.member.nickname)}<br><span class="tiny">${s.done ? '했어요 ✓' : s.active ? '아직' : '챌린지 없음'}</span></div>`).join('')
           : `<p class="small muted" style="grid-column:1/-1;padding:8px 2px">${onlyMissing ? '오늘 아직 안 한 사람이 없어요 🎉' : '승인된 회원이 없어요.'}</p>`;
       };
+      const link = () => joinLink(location.origin + location.pathname, state.me?.dojang);
       let lastStatus = [];
       const paint = async () => {
         const [pending, all, status, code, notices, reports] = await Promise.all([
@@ -242,6 +244,7 @@ export function registerSettings() {
             ${m.id !== state.me.id ? `<button class="btn ghost small" data-role="${m.id}" data-coach="${m.role === 'coach' ? 1 : ''}" data-name="${esc(m.nickname)}">${m.role === 'coach' ? '사범 해제' : '사범 지정'}</button><button class="btn ghost small" data-pin="${m.id}" data-name="${esc(m.nickname)}">PIN 초기화</button><button class="icon-btn" data-out="${m.id}" data-name="${esc(m.nickname)}" aria-label="내보내기" style="font-size:15px">✕</button>` : ''}</div>`).join('')}</div>
           <div class="section-title"><h2>가입 코드</h2></div>
           <div class="card flat row"><b class="grow" style="font-size:20px;letter-spacing:.1em">${esc(code)}</b><button class="btn ghost small" data-act="code">바꾸기</button></div>
+          <div class="card flat row" style="margin-top:8px"><div class="grow" style="min-width:0"><b>가입 링크</b><p class="tiny muted" style="overflow-wrap:anywhere">${esc(link())}</p></div><button class="btn ghost small" data-act="link">복사</button></div>
           <p class="tiny faint" style="margin:8px 2px">코드를 바꿔도 이미 가입한 회원은 그대로예요.</p>`;
         el.querySelector('[data-act=back]').onclick = () => router.back();
         stagger(el.querySelectorAll('.card, .status-grid'), { step: 30 });
@@ -290,6 +293,7 @@ export function registerSettings() {
         const a = b.dataset.act;
         if (a === 'class') router.go('challenge-new', { classMode: true });
         if (a === 'notice') router.go('notice-new');
+        if (a === 'link') { try { await navigator.clipboard.writeText(link()); toast('가입 링크를 복사했어요'); } catch { toast('복사하지 못했어요. 링크를 길게 눌러 복사해 주세요'); } }
         if (a === 'code') { const c = await ask('새 가입 코드', '4~12자', { max: 12 }); if (c) { try { await api.admin.setJoinCode(c); toast('가입 코드를 바꿨어요'); paint(); } catch (er) { toast(er.message); } } }
       });
       paint();

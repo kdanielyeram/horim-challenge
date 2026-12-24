@@ -120,7 +120,10 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 .splash cite { margin-top: 12px; font-style: normal; font-size: 13px; font-weight: 600; color: #1F2E7A; letter-spacing: .02em; }
 .onb { display: flex; flex-direction: column; flex: 1 0 auto; }
 .onb-logo { width: 220px; margin: 16px auto 8px; }
-:root[data-theme="dark"] .onb-logo, .dark-logo-invert { filter: invert(1) hue-rotate(180deg); }
+:root[data-theme="dark"] :is(.onb-logo, .dark-logo-invert) { filter: invert(1) hue-rotate(180deg); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) :is(.onb-logo, .dark-logo-invert) { filter: invert(1) hue-rotate(180deg); } }
+.onb-logo.own { filter: none !important; }   /* 지점이 올린 로고는 색을 바꾸지 않는다 */
+.place-line .link { margin-left: 2px; }
 .onb h1 { font-size: 26px; margin: 10px 0 6px; }
 .onb .grow-space { flex: 1; }
 .welcome-done .login-info { text-align: left; padding: 14px 16px; margin-top: 18px; display: grid; gap: 6px; }

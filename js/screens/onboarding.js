@@ -2,11 +2,60 @@
 import { api } from '../data/api.js';
 import { router } from '../ui/router.js';
 import { header, esc, on, beltOptions } from '../ui/dom.js';
-import { toast, haptic, spring, stamp } from '../ui/motion.js';
+import { toast, haptic, spring, stamp, sheet } from '../ui/motion.js';
 import { GRADES, divisionOf, beltsFor } from '../core/catalog.js';
 import { state, refreshMe } from '../state.js';
+import { dojang, slugFrom, DEFAULT_DOJANG } from '../core/dojang.js';
 
-const join = { code: '', nickname: '', grade: '', cls: '', rank: '' };
+const join = { code: '', nickname: '', grade: '', cls: '', rank: '', coach: false };
+
+// 지금 이 폰이 보고 있는 도장. 이름은 서버에서 받아 기억해 둔다.
+let place = null;
+async function loadPlace() {
+  const slug = dojang().get();
+  if (place?.slug === slug && place.name) return place;
+  try {
+    const p = await api.dojang.info(slug);
+    if (p) place = p;
+    else if (slug !== DEFAULT_DOJANG) { dojang().set(DEFAULT_DOJANG); toast('이 도장 주소를 찾지 못했어요. 받은 링크를 다시 확인해 주세요', 4000); return loadPlace(); }
+  } catch { /* 이름을 못 받아도 가입·로그인은 된다 */ }
+  return place;
+}
+// 도장 이름 한 줄 + 바꾸기(아이폰은 홈 화면에 추가하면 링크의 도장을 잊어서, 여기서 다시 고를 수 있어야 한다)
+const placeLine = () => '<p class="small muted place-line" style="text-align:center;min-height:44px"><span class="place-name"></span><button type="button" class="link" data-act="place" style="min-height:44px;padding:0 8px">다른 도장이에요</button></p>';
+async function bindPlace(el, onName = () => {}) {
+  const paint = async () => {
+    const p = await loadPlace();
+    if (!el.isConnected || !p) return;
+    el.querySelector('.place-line').classList.toggle('hidden', !p.name);   // 서버가 아직 도장 하나짜리면 고를 것이 없다
+    if (!p.name) return;
+    el.querySelector('.place-name').textContent = p.name;
+    onName(p);
+  };
+  on(el, '[data-act=place]', 'click', () => {
+    const d = document.createElement('div');
+    d.innerHTML = `<p class="small muted">도장에서 받은 가입 링크를 그대로 붙여 넣어 주세요.</p><div style="height:10px"></div>
+      <input class="input" name="place" autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="done" maxlength="200" placeholder="가입 링크 또는 도장 주소" aria-label="가입 링크 또는 도장 주소">
+      <p class="err-text"></p><button class="btn primary block">이 도장으로 바꾸기</button>`;
+    const s = sheet({ title: '도장 바꾸기', content: d });
+    const btn = d.querySelector('button');
+    btn.onclick = async () => {
+      const err = d.querySelector('.err-text');
+      const slug = slugFrom(d.querySelector('input').value);
+      if (!slug) { err.textContent = '링크를 다시 확인해 주세요'; return; }
+      btn.disabled = true; err.textContent = '';
+      try {
+        const p = await api.dojang.info(slug);
+        if (!p) { err.textContent = '이 도장을 찾지 못했어요. 링크를 다시 확인해 주세요'; return; }
+        place = p; dojang().set(slug); join.code = '';
+        s.close(); await paint(); toast(p.name ? `${p.name}(으)로 바꿨어요` : '바꿨어요');
+      } catch (e) { err.textContent = e.message; } finally { btn.disabled = false; }
+    };
+    d.querySelector('input').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); btn.click(); } });
+    setTimeout(() => d.querySelector('input').focus(), 300);
+  });
+  await paint();
+}
 
 // 이 폰에서 마지막으로 쓴 닉네임(로그인 칸을 미리 채운다). PIN 은 저장하지 않는다.
 const LAST_NICK = 'horim:last-nick';
@@ -89,11 +138,13 @@ export function registerOnboarding() {
         <p class="muted" style="text-align:center">오늘 한 만큼, 함께 쌓여요.<br>호림 수련생만의 매일 챌린지</p>
         <div class="grow-space"></div>
         <div class="stack onb-foot" style="gap:10px">
+          ${placeLine()}
           <button class="btn primary block" data-go="join-code">처음이에요 · 가입하기</button>
           <button class="btn ghost block" data-go="login">이미 가입했어요 · 로그인</button>
           ${api.mode === 'demo' ? '<p class="tiny faint" style="text-align:center">데모 모드 가입 코드는 0000 이에요. 처음 가입한 사람이 사범(관리자)이 돼요.</p>' : ''}
         </div></div>`;
       on(el, '[data-go]', 'click', (e, b) => router.go(b.dataset.go));
+      bindPlace(el, p => { if (p.logo) { const i = el.querySelector('.onb-logo'); i.src = p.logo; i.alt = p.name; i.classList.add('own'); } });
     },
   });
 
@@ -105,20 +156,27 @@ export function registerOnboarding() {
         <p class="muted">도장에서 받은 코드를 입력해야 가입할 수 있어요.</p>
         <label class="field" style="margin-top:22px"><span>가입 코드</span>
         <input class="input" name="code" autocomplete="off" inputmode="text" value="${esc(join.code)}" placeholder="사범님께 받은 코드"></label>
-        <p class="err-text"></p><div class="grow-space"></div>
+        <p class="err-text"></p>${placeLine()}<div class="grow-space"></div>
         <button class="btn primary block" data-act="next">다음</button></div>`;
+      bindPlace(el);
       const input = el.querySelector('input');
       const err = el.querySelector('.err-text');
       el.querySelector('[data-act=back]').onclick = () => router.back();
-      el.querySelector('[data-act=next]').onclick = async () => {
-        if (!(await api.auth.checkJoinCode(input.value))) {
-          err.textContent = '가입 코드가 맞지 않아요. 도장에 다시 확인해 주세요.';
-          input.classList.remove('err'); void input.offsetWidth; input.classList.add('err');
-          return;
-        }
-        join.code = input.value.trim();
-        router.go('join-consent');
+      const next = el.querySelector('[data-act=next]');
+      const wrong = msg => { err.textContent = msg; input.classList.remove('err'); void input.offsetWidth; input.classList.add('err'); };
+      next.onclick = async () => {
+        if (!input.value.trim()) return wrong('가입 코드를 적어 주세요');
+        err.textContent = '';
+        next.disabled = true;   // 두 번 눌러 화면이 두 장 열리지 않게
+        try {
+          const r = await api.auth.checkCode(input.value);
+          if (!r) return wrong('가입 코드가 맞지 않아요. 도장에 다시 확인해 주세요.');
+          join.code = input.value.trim(); join.coach = r.coach;
+          if (!r.coach && join.grade === '사범') Object.assign(join, { grade: '', cls: '', rank: '' });
+          router.go('join-consent');
+        } catch (e) { wrong(e.message); } finally { next.disabled = false; }
       };
+      input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); next.click(); } });
       setTimeout(() => input.focus(), 350);
     },
   });
@@ -157,7 +215,7 @@ export function registerOnboarding() {
         <label class="field" style="margin-top:18px"><span>닉네임 · 로그인 아이디 (2~10자)</span>
           <input class="input" name="nickname" maxlength="10" autocomplete="username" enterkeyhint="next" value="${esc(join.nickname)}" placeholder="친구들이 알아볼 이름"></label>
         <p class="tiny faint nick-help">로그인할 때 이 닉네임과 PIN을 써요. 같은 이름이 이미 있으면 '민준07'처럼 숫자나 글자를 붙여 주세요.</p>
-        <div class="field"><span>학년</span>${chips('grade', GRADES.filter(g => g !== '사범'), join.grade)}
+        <div class="field"><span>학년</span>${chips('grade', GRADES.filter(g => g !== '사범' || join.coach), join.grade)}
           <p class="tiny faint div-hint">${join.grade ? `${divisionOf(join.grade)} 순위에 들어가요.` : '현재는 중학교 3학년부터 참여할 수 있어요.'}</p></div>
         <label class="field"><span>띠 (필수)</span>
           <select class="input" name="rank" ${join.grade ? '' : 'disabled'}>${join.grade ? beltOptions(beltsFor(join.grade), join.rank) : '<option value="">학년을 먼저 골라 주세요</option>'}</select></label>
@@ -226,7 +284,7 @@ export function registerOnboarding() {
           try {
             await api.auth.register({ joinCode: join.code, nickname: join.nickname, pin, grade: join.grade, cls: join.cls, rank: join.rank });
             rememberNick(join.nickname);
-            Object.assign(join, { code: '', nickname: '', grade: '', cls: '', rank: '' });
+            Object.assign(join, { code: '', nickname: '', grade: '', cls: '', rank: '', coach: false });
             await refreshMe();
             await router.reset('join-welcome');
             return true;
@@ -250,7 +308,8 @@ export function registerOnboarding() {
           <input class="input" name="nickname" maxlength="10" autocomplete="username" enterkeyhint="done" placeholder="가입할 때 정한 닉네임" value="${esc(lastNick())}"></label>
         <p class="small muted" style="text-align:center;margin-top:6px">PIN 4자리</p>
         <div class="pad"></div><p class="err-text" style="text-align:center"></p>
-        <p class="tiny faint" style="text-align:center">PIN을 잊었다면 사범님께 말해 주세요. 바로 초기화해 드려요.</p></div>`;
+        <p class="tiny faint" style="text-align:center">PIN을 잊었다면 사범님께 말해 주세요. 바로 초기화해 드려요.</p>${placeLine()}</div>`;
+      bindPlace(el);
       el.querySelector('[data-act=back]').onclick = () => router.back();
       const nick = el.querySelector('[name=nickname]');
       const err = el.querySelector('.err-text');
@@ -281,7 +340,7 @@ export function registerOnboarding() {
         <div class="grow-space"></div>
         <img src="assets/logo-black.png" alt="" class="onb-logo dark-logo-invert">
         <h1>환영해요, ${esc(nim(me.nickname))}!</h1>
-        <p class="muted">${coach ? '첫 회원이라 관리자 사범님으로 시작해요.' : ok ? '오늘부터 HORIM Challenge를 함께해요.' : '가입 신청이 들어갔어요. 사범님이 승인하면 바로 시작할 수 있어요.'}</p>
+        <p class="muted">${coach ? '사범님(관리자)으로 시작해요.' : ok ? '오늘부터 HORIM Challenge를 함께해요.' : '가입 신청이 들어갔어요. 사범님이 승인하면 바로 시작할 수 있어요.'}</p>
         <div class="card flat login-info">
           <p class="small"><b>로그인 정보</b></p>
           <p class="small muted">아이디는 닉네임 <b>${esc(me.nickname || '')}</b>, 비밀번호는 방금 정한 <b>PIN 4자리</b>예요.<br>이 폰에서는 다음부터 자동으로 들어와요.</p>

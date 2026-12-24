@@ -38,7 +38,7 @@ before(async () => {
     set search_path = public, extensions;   -- SQL Editor 기본값과 같게`);
   await db.exec(SCHEMA);
   await db.exec(SCHEMA);
-  await db.exec(`update settings set join_code = '0000'`); // 두 번 실행해도 괜찮아야 한다
+  await db.exec(`update dojangs set join_code = '0000'`); // 두 번 실행해도 괜찮아야 한다
 });
 
 test('join code is checkable from a device session, wrong code rejected', async () => {
@@ -48,8 +48,9 @@ test('join code is checkable from a device session, wrong code rejected', async 
   assert.match((await rpc(U.stranger, 'register', { join_code: '9999', nickname: '아무개', pin: '1234', grade: '고1', cls: '일반', rank: '흰띠' })).error, /가입 코드/);
 });
 
-test('first member becomes approved coach, next is pending', async () => {
-  const c = await rpc(U.coach, 'register', { join_code: '0000', nickname: '관장님', pin: '1234', grade: '사범', cls: '성인', rank: '1단' });
+test('a coach invite makes the first coach, everyone else is pending', async () => {
+  const invite = (await db.query(`select _coach_invite('horim-default') as c`)).rows[0].c;
+  const c = await rpc(U.coach, 'register', { join_code: invite, nickname: '관장님', pin: '1234', grade: '사범', cls: '성인', rank: '1단' });
   assert.equal(c.role, 'coach'); assert.equal(c.status, 'approved');
   const k = await rpc(U.kid, 'register', { join_code: '0000', nickname: '민준', pin: '1111', grade: '고1', cls: '입시반', rank: '흰띠' });
   assert.equal(k.role, 'member'); assert.equal(k.status, 'pending');
@@ -354,7 +355,7 @@ test('review2: the starting join code is random, not a public 0000', async () =>
   await fresh.exec(`create role anon nologin; create role authenticated nologin; create schema auth;
     create function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;`);
   await fresh.exec(SCHEMA);
-  const [{ join_code: code }] = (await fresh.query('select join_code from settings')).rows;
+  const [{ join_code: code }] = (await fresh.query('select join_code from dojangs')).rows;
   assert.notEqual(code, '0000');
   assert.match(code, /^[A-Z0-9]{6}$/);
 });
@@ -388,7 +389,7 @@ test('old 반 values are migrated to 부 when the schema runs again', async () =
   await db.exec(`alter table members drop constraint if exists members_cls_check`);
   await db.exec(`update members set cls = '입시반' where grade like '고%'`);
   await db.exec(SCHEMA);
-  await db.exec(`update settings set join_code = '0000'`);
+  await db.exec(`update dojangs set join_code = '0000'`);
   const rows = (await db.query(`select distinct cls from members`)).rows.map(r => r.cls);
   assert.ok(rows.every(c => ['중등부', '고등부', '성인부'].includes(c)), rows.join());
 });

@@ -1,4 +1,5 @@
 // localStorage 데모 백엔드. Supabase 백엔드(supa.js)와 같은 인터페이스.
+import { DEFAULT_DOJANG } from '../core/dojang.js';
 import { todayKST, startDateFor, canRecordOn, isLate, addDays } from '../core/dates.js';
 import { SCHEMA_VERSION } from '../version.js';
 import { rememberFaces } from '../core/faces.js';
@@ -185,8 +186,9 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
   const api = {
     mode: 'demo',
     serverVersion: async () => SCHEMA_VERSION,   // 데모는 서버가 없어서 늘 최신
+    dojang: { info: async (slug = DEFAULT_DOJANG) => (slug === DEFAULT_DOJANG ? { slug, name: '호림태권도' } : null) },   // 데모는 1호점 하나뿐
     auth: {
-      async checkJoinCode(code) { return String(code).trim() === load().settings.joinCode; },
+      async checkCode(code) { const db = load(); return String(code).trim() === db.settings.joinCode ? { coach: !db.members.length, name: '호림태권도' } : null; },
       async checkNickname({ joinCode, nickname }) {
         const db = load();
         if (String(joinCode).trim() !== db.settings.joinCode) fail('가입 코드가 맞지 않아요. 처음부터 다시 해 주세요');

@@ -13,6 +13,22 @@ const ROOT = fileURLToPath(new URL('../../', import.meta.url));
 const CHROME = process.env.CHROME || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(existsSync);
 if (!CHROME) { console.error('크롬을 찾지 못했어요 (CHROME=경로 로 알려 주세요)'); process.exit(2); }
 
+// 밝은·어두운 화면 × 사범·수련생 = 서로 상관없는 네 검사를 저마다 새 크롬으로 동시에 돌린다(각자 가입부터).
+if (!process.env.CHECK_PART) {
+  const parts = ['light:coach', 'light:kid', 'dark:coach', 'dark:kid'];
+  const out = await Promise.all(parts.map(p => new Promise(ok => {
+    let text = '';
+    const c = spawn(process.execPath, [fileURLToPath(import.meta.url)], { env: { ...process.env, CHECK_PART: p } });
+    c.stdout.on('data', d => { text += d; }); c.stderr.on('data', d => { text += d; });
+    c.on('close', code => ok({ p, code, text }));
+  })));
+  const bad = out.filter(x => x.code !== 0);
+  bad.forEach(x => console.log(`[${x.p}] ${x.text}`));
+  if (!bad.length) console.log('화면 검사: 밝은 화면·어두운 화면 모두 문제 없음 ✓');
+  process.exit(bad.length ? 1 : 0);
+}
+const [SCHEME, ROLE] = process.env.CHECK_PART.split(':');
+
 // 1) 앱 파일을 그대로 내보내되, 서버 주소만 비워서 이 기기 데모 모드로 (실제 회원 데이터는 건드리지 않음)
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg' };
 const server = createServer(async (req, res) => {
@@ -64,7 +80,7 @@ const done = async code => { try { ws.close(); } catch { /* */ } chrome.kill(); 
 const timer = setTimeout(() => { console.error('검사가 너무 오래 걸려서 멈췄어요'); done(2); }, 480000);   // 화면이 늘어 8분까지
 
 try {
-  for (const scheme of ['light', 'dark']) {
+  for (const scheme of [SCHEME]) {
     const { targetId } = await send('Target.createTarget', { url: 'about:blank' });
     const { sessionId: s } = await send('Target.attachToTarget', { targetId, flatten: true });
     await send('Runtime.enable', {}, s);
@@ -88,15 +104,15 @@ try {
     await send('Page.reload', {}, s);                           // 예시 데이터를 넣었으니 다시 불러온다
     await new Promise(r => setTimeout(r, 2500));
     await inject();
-    found.push(...(await evalIn('window.__tour()')).map(x => `사범: ${x}`));
+    if (ROLE === 'coach') found.push(...(await evalIn('window.__tour()')).map(x => `사범: ${x}`));
+    else {
     // 수련생으로도 둘러본다 (예시 데이터의 '민준', PIN 은 사범과 같게 넣어 둠)
     await evalIn(`(async () => { const { api } = await import('/js/data/api.js'); await api.auth.logout(); await api.auth.login({ nickname: '민준', pin: '1357' }); })()`);
     await send('Page.reload', {}, s);
     await new Promise(r => setTimeout(r, 2500));
     await inject();
     found.push(...(await evalIn('window.__tour({ coach: false })')).map(x => `수련생: ${x}`));
-    // 다음 검사(어두운 화면)를 위해 다시 사범으로
-    await evalIn(`(async () => { const { api } = await import('/js/data/api.js'); await api.auth.logout(); await api.auth.login({ nickname: '검사사범', pin: '1357' }); })()`);
+    }
     const name = scheme === 'dark' ? '어두운 화면' : '밝은 화면';
     for (const p of found) problems.push(`(${name}) ${p}`);
     // 페이지 밖에서 잡힌 오류(모듈을 못 불러옴 등)
