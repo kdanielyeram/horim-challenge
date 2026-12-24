@@ -7,7 +7,7 @@ import { esc, on, avatar, header, emptyState, profileLink } from '../ui/dom.js';
 import { prepare, readable } from '../ui/image.js';
 import { cropImage } from '../ui/cropper.js';
 import { todayKST, addDays, weekRange, relTime, daysBetween } from '../core/dates.js';
-import { goalText, workoutKind, workoutSummary } from '../core/catalog.js';
+import { goalText, workoutKind, workoutSummary, fmtAmount } from '../core/catalog.js';
 import { streakOf, activeDatesByMember, seedFor } from '../core/scoring.js';
 import { state } from '../state.js';
 import { bus, catIcon, progressHTML, lastDay, isActiveOn } from './shared.js';
@@ -174,6 +174,9 @@ export function registerProfile() {
             <div><span>이번 주 완료</span><b><i data-n="${weekDays}">0</i>일</b></div>
             <div><span>받은 응원</span><b class="pf-total"><i data-n="${prof.cheers.total}">0</i>번</b></div>
           </div></section>
+          ${prof.run ? `<section class="card ms-card pf-run" aria-label="러닝 거리" style="margin-top:10px"><p class="small" style="padding-top:12px"><b>🏃 러닝 거리</b> <span class="tiny faint">러닝 · 트레드밀 · 걷기 모두 합쳐요</span></p><div class="ms-stats">
+            ${[['이번 주', 'week'], ['이번 달', 'month'], ['전체', 'total']].map(([l, k]) => `<div><span>${l}</span><b>${fmtAmount('km', prof.run[k])}</b></div>`).join('')}
+          </div></section>` : ''}
 
           <div class="section-title"><h2>진행 중인 챌린지 <span class="accent-num">${running.length}</span></h2></div>
           <div class="stack" style="gap:10px">${running.length ? running.map(x => {

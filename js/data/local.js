@@ -1,6 +1,6 @@
 // localStorage 데모 백엔드. Supabase 백엔드(supa.js)와 같은 인터페이스.
 import { DEFAULT_DOJANG } from '../core/dojang.js';
-import { todayKST, startDateFor, canRecordOn, isLate, addDays } from '../core/dates.js';
+import { todayKST, startDateFor, canRecordOn, isLate, addDays, weekRange } from '../core/dates.js';
 import { SCHEMA_VERSION } from '../version.js';
 import { rememberFaces } from '../core/faces.js';
 
@@ -10,7 +10,7 @@ async function dataUrl(blob) {
   for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return `data:image/jpeg;base64,${btoa(bin)}`;
 }
-import { GRADES, divisionOf, beltsFor, NOTICE_KINDS, feedMatch, workoutKind, WORKOUT_MAX , REC_UNITS, normParts, partsTotal, challengeShare, workParts } from '../core/catalog.js';
+import { GRADES, divisionOf, beltsFor, NOTICE_KINDS, feedMatch, workoutKind, WORKOUT_MAX , REC_UNITS, normParts, partsTotal, challengeShare, workParts, sameExercise } from '../core/catalog.js';
 import { isDayComplete, activeDatesByMember, streakOf, leaderboard } from '../core/scoring.js';
 import { dailyAmount, MAX_ENTRY } from '../core/catalog.js';
 
@@ -29,6 +29,20 @@ const fresh = () => ({
   notifPrefs: {},   // 회원 → 끈 알림 종류(cheer · talk · invite · partner)
   loginFails: {},   // 닉네임(소문자) → { failed, lockedUntil }. 없는 닉네임도 똑같이 센다.
 });
+
+// 프로필 러닝 거리(km). schema.sql run_distance 와 같은 규칙: 일반 기록 + 챌린지에 직접 적은 기록(함께 더해진 몫은 빼서 한 번만)
+function runDistance(db, memberId, today) {
+  const run = p => p.unit === 'km' && sameExercise('러닝', p);
+  const rows = db.posts.filter(p => p.memberId === memberId && p.workout && p.workout.kind !== 'challenge')
+    .flatMap(p => (workParts(p.workout) || []).filter(run).map(x => [p.workDate || todayKST(new Date(p.createdAt)), Number(x.amount)]));
+  for (const e of db.entries) {
+    if (e.memberId !== memberId || e.postId) continue;
+    const part = db.parts.find(p => p.id === e.participationId), c = part && db.challenges.find(x => x.id === part.challengeId);
+    if (c && run({ name: c.exercise, unit: c.unit })) rows.push([e.date, Number(e.amount)]);
+  }
+  const from = d => Math.round(rows.filter(([day]) => day >= d).reduce((t, [, v]) => t + v, 0) * 10) / 10;
+  return { week: from(weekRange(today).from), month: from(`${today.slice(0, 7)}-01`), total: from('') };
+}
 
 export function createLocal({ storage = globalThis.localStorage, now = () => new Date() } = {}) {
   const load = () => { try { return { ...fresh(), ...JSON.parse(storage.getItem(DB_KEY)) }; } catch { return fresh(); } };
@@ -692,7 +706,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         const guest = (db.guestbook || []).map((g, i) => ({ g, i })).filter(({ g }) => g.ownerId === memberId)
           .sort((a, b) => (a.g.createdAt < b.g.createdAt ? 1 : a.g.createdAt > b.g.createdAt ? -1 : b.i - a.i)).slice(0, 50)
           .map(({ g }) => guestView(db, g, me)).filter(x => x.author);
-        return { member: pub(m), cheers: { total: cs.length, mine: cs.some(c => c.fromId === me.id && c.day === today) }, guest };
+        return { member: pub(m), cheers: { total: cs.length, mine: cs.some(c => c.fromId === me.id && c.day === today) }, guest, run: runDistance(db, memberId, today) };
       },
       async cheer(memberId) {
         const db = load();

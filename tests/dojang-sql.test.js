@@ -111,9 +111,12 @@ test('a coach of another dojang cannot act on anything by its id', async () => {
     remove_feedback: { feedback_id: id.af }, cheer_member: { target: id.ak }, write_guest: { target: id.ak, p_text: 'x' }, remove_guest: { guest_id: id.ag },
     respond_invite: { part_id: id.ainv, accept: true }, leave_challenge: { part_id: id.apart }, add_entry: { part_id: id.apart, d: today, amount: 1 },
     remove_entry: { entry_id: id.ae }, update_entry: { p_entry_id: id.ae, p_amount: 1 }, update_workout: { p_post_id: id.ap, p_kind: 'kick', p_amount: 1 },
+    run_distance: { p_member: id.ak },
   };
   for (const [fn, args] of Object.entries(tries)) await rpc(B.coach, fn, args).catch(e => assert.doesNotMatch(e.message, /does not exist/, fn));
   assert.equal(await snap(), before, '아무것도 바뀌지 않아야 한다');
+  await assert.rejects(rpc(B.coach, 'run_distance', { p_member: id.ak }), /회원을 찾을 수 없어요/);   // 읽기만 하는 함수라 거절되는지도 본다
+  assert.equal((await rpc(A.coach, 'run_distance', { p_member: id.ak })).total, 0);
   // 번호(uuid)를 받는 함수가 새로 생기면 위 목록에도 넣어야 통과한다
   const fns = (await root(`select distinct p.proname as f from pg_proc p join pg_namespace n on n.oid = p.pronamespace
     where n.nspname = 'public' and p.proname not like '\\_%' and has_function_privilege('authenticated', p.oid, 'execute')

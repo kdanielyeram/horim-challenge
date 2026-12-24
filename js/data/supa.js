@@ -427,13 +427,14 @@ export async function createSupa({ url, key, client, now = Date.now, dojang = sh
     // 다른 사람 프로필: 응원하기(하루 한 번) · 한 줄 남기기(글 + 사진 한 장)
     profiles: {
       async get(memberId) {
-        const [members, me, cheers, guest] = await Promise.all([
+        const [members, me, run, cheers, guest] = await Promise.all([
           memberMap(), api.auth.me(),
+          call('run_distance', { p_member: memberId }).catch(() => null),   // 서버 업데이트 전이거나 못 받으면 거리 칸만 감춘다
           orOld(allRows(() => sb.from('profile_cheers').select('from_id, day').eq('member_id', memberId))),
           orOld(rows(sb.from('guestbook').select('*').eq('owner_id', memberId).order('created_at', { ascending: false }).limit(50))),
         ]);
         const pending = !cheers || !guest;   // 서버 업데이트 전: 프로필은 보여 주고 응원·한 줄만 잠근다
-        if (pending) return { member: members.get(memberId) || fail('회원을 찾을 수 없어요'), pending, cheers: { total: 0, mine: false }, guest: [] };
+        if (pending) return { member: members.get(memberId) || fail('회원을 찾을 수 없어요'), pending, cheers: { total: 0, mine: false }, guest: [], run };
         const member = members.get(memberId) || fail('회원을 찾을 수 없어요');
         const urls = await sign(guest.map(g => g.photo).filter(Boolean));
         const today = todayKST();
@@ -441,6 +442,7 @@ export async function createSupa({ url, key, client, now = Date.now, dojang = sh
           member,
           cheers: { total: cheers.length, mine: cheers.some(c => c.from_id === me.id && c.day === today) },
           guest: guest.map(g => guestView(g, members, urls, me)).filter(g => g.author),
+          run: run && { week: Number(run.week), month: Number(run.month), total: Number(run.total) },
         };
       },
       cheer: memberId => call('cheer_member', { target: memberId }).then(r => ({ total: Number(r.total), already: !!r.already })),

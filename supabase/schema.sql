@@ -1250,6 +1250,25 @@ begin
     from reports r join posts p on p.id = r.post_id where p.dojang_id = dj and not p.hidden), '[]'::jsonb);
 end $$;
 
+-- ── 프로필: 러닝 거리(km). 러닝 계열은 이름이 달라도 모두 합친다.
+-- 일반 기록은 글에서, 챌린지에 직접 적은 기록은 entries 에서 센다(일반 기록에서 함께 더해진 몫은 post_id 가 있으니 빼서 한 번만 센다).
+create or replace function run_distance(p_member uuid) returns jsonb language plpgsql stable security definer set search_path = public, extensions as $$
+declare m members := _approved(); today date := kst_today(); r jsonb;
+begin
+  if not exists (select 1 from members where id = p_member and dojang_id = m.dojang_id and status = 'approved') then raise exception '회원을 찾을 수 없어요'; end if;
+  select jsonb_build_object('week', round(coalesce(sum(v) filter (where d >= date_trunc('week', today::timestamp)::date), 0), 1),
+    'month', round(coalesce(sum(v) filter (where d >= date_trunc('month', today::timestamp)::date), 0), 1), 'total', round(coalesce(sum(v), 0), 1)) into r
+  from (
+    select coalesce(p.work_date, (p.created_at at time zone 'Asia/Seoul')::date) as d, (x->>'amount')::numeric as v
+      from posts p cross join lateral jsonb_array_elements(coalesce(_work_parts(p.workout), '[]')) x
+      where p.member_id = p_member and p.workout->>'kind' <> 'challenge' and x->>'unit' = 'km' and _same_exercise('러닝', x)
+    union all
+    select e.date, e.amount from entries e join participations q on q.id = e.participation_id join challenges c on c.id = q.challenge_id
+      where e.member_id = p_member and e.post_id is null and c.unit = 'km' and _is_run(c.exercise)
+  ) t;
+  return r;
+end $$;
+
 -- ── 프로필: 응원하기 · 한 줄 남기기
 create or replace function cheer_member(target uuid) returns jsonb language plpgsql security definer set search_path = public, extensions as $$
 declare m members := _approved(); fresh boolean;
@@ -1419,7 +1438,7 @@ begin
 end $$;
 
 -- 서버 설정 버전 (앱의 js/version.js SCHEMA_VERSION 과 같아야 한다). 낮으면 앱이 사범님께 이 파일을 다시 실행하라고 알려 준다.
-create or replace function schema_version() returns int language sql immutable as $$ select 30 $$;
+create or replace function schema_version() returns int language sql immutable as $$ select 31 $$;
 
 revoke all on all functions in schema public from public, anon;
 grant execute on all functions in schema public to authenticated;
