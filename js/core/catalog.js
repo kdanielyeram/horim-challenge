@@ -138,7 +138,7 @@ export function fmtSec(s) {
 
 export function fmtAmount(unit, n) {
   if (unit === 'sec') return fmtSec(n);
-  if (unit === 'km') return `${n}km`;
+  if (unit === 'km') return `${Math.round(Number(n) * 10) / 10}km`;
   if (unit === 'done') return '완료';
   return `${n}회`;
 }

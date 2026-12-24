@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CATALOG, GRADES, CLASSES, validateChallenge, describe, dailyAmount, DIVISIONS, divisionOf, STUDENT_BELTS, ADULT_BELTS, beltsFor, itemsFor } from '../js/core/catalog.js';
+import { fmtAmount, CATALOG, GRADES, CLASSES, validateChallenge, describe, dailyAmount, DIVISIONS, divisionOf, STUDENT_BELTS, ADULT_BELTS, beltsFor, itemsFor } from '../js/core/catalog.js';
 
 test('grades are exactly 중3 and up', () => {
   assert.deepEqual(GRADES, ['중3', '고1', '고2', '고3', '성인', '사범']);
@@ -198,4 +198,9 @@ test('a regular record counts toward a challenge only for the same exercise in a
   assert.equal(challengeShare({ exercise: '플랭크', unit: 'done' }, ps), 1);
   assert.equal(challengeShare({ exercise: '러닝', unit: 'km' }, [{ name: '러닝', unit: 'km', amount: 3.25 }]), 3.3);
   assert.equal(challengeShare({ exercise: '푸시업', unit: 'reps' }, null), 0);
+});
+
+test('fix: added-up distances never show float dust', () => {
+  assert.equal(fmtAmount('km', 0.1 + 0.2), '0.3km');
+  assert.equal(fmtAmount('km', 3), '3km');
 });

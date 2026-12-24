@@ -128,7 +128,7 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
   }
   if (editEntry) {
     kind = 'challenge'; curPart = ex.part.id; curDate = ee.date;
-    amount = ex.ch.mode === 'daily' ? '' : String(ee.amount); memo = ee.memo || ''; cmode = 'one';
+    amount = ex.ch.mode === 'daily' ? '' : String(ee.amount); if (amount && ex.ch.unit === 'sec') { mins = String(Math.floor(ee.amount / 60) || ''); secs = ee.amount % 60 ? String(ee.amount % 60).padStart(2, '0') : ''; } memo = ee.memo || ''; cmode = 'one';
   }
   // ⚡ 최근 기록 그대로 불러오기(새 기록일 때만): 종류·종목·값·강도만. 메모·사진·날짜는 그대로(오늘)
   const lastRec = editing ? null : unpackLast(localStorage.getItem(LAST_REC_KEY), { isKind: k => !!workoutKind(k) });
@@ -210,6 +210,9 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
     return { name, unit: v.unit, amount, sets: v.sm === 'sets' ? v.sets : 1, weight: v.weight };
   });
   // 세는 방식에 맞는 입력칸. 방식이 둘 이상이면 위에 고르는 칩을 둔다.
+  const clockHtml = () => `<div class="rec-amount"><input name="mins" type="number" inputmode="numeric" min="0" max="600" placeholder="0" value="${esc(mins)}" aria-label="분"><span>분</span>
+               <input name="secs" type="number" inputmode="numeric" min="0" max="59" placeholder="00" value="${esc(secs)}" aria-label="초" class="sec"><span>초</span></div>
+             <div class="quick">${[1, 5, 10, 30].map(n => `<button data-addmin="${n}">+${n}분</button>`).join('')}<button data-addsec="30">+30초</button></div>`;
   const amountHtml = () => {
     if (picked.length) { const myU = myUnitsFor(kind); return `<p class="tiny faint rp-guide">고른 순서대로 종목마다 적어 주세요</p>${picked.map((n, i) => partRow(n, i, myU)).join('')}${linkedHtml()}`; }
     const us = unitsNow(), u = curUnit();
@@ -220,9 +223,7 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
           : u === 'km'
           ? `<div class="rec-amount"><input name="amount" type="number" inputmode="decimal" min="0" step="0.1" placeholder="0" value="${esc(amount)}" aria-label="거리"><span>km</span></div>
              <div class="quick">${[1, 3, 5, 10].map(n => `<button data-add="${n}">+${n}km</button>`).join('')}</div>`
-          : `<div class="rec-amount"><input name="mins" type="number" inputmode="numeric" min="0" max="600" placeholder="0" value="${esc(mins)}" aria-label="분"><span>분</span>
-               <input name="secs" type="number" inputmode="numeric" min="0" max="59" placeholder="00" value="${esc(secs)}" aria-label="초" class="sec"><span>초</span></div>
-             <div class="quick">${[1, 5, 10, 30].map(n => `<button data-addmin="${n}">+${n}분</button>`).join('')}<button data-addsec="30">+30초</button></div>`) + linkedHtml();
+          : clockHtml()) + linkedHtml();
   };
   // 챌린지(누적형) 숫자 칸: 횟수만 적거나, 세트 × 횟수로 적으면 곱해서 넣는다(거리는 그대로)
   const chWord = u => (u === 'sec' ? '초' : u === 'km' ? 'km' : '회');
@@ -231,10 +232,11 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
     const w = chWord(ch.unit);
     const cm = ch.unit === 'km' ? 'one' : cmode;
     const chips = ch.unit === 'km' ? '' : `<div style="margin-top:10px">${modeChips(cm, ch.unit, 'data-cm="1"')}</div>`;
-    if (cm === 'sets') return `${chips}<div class="rp-in ch-sets"><input class="rp-i" name="cper" type="number" inputmode="numeric" min="0" placeholder="0" value="${esc(cper)}" aria-label="한 세트 ${w}"><span>${w}</span><span class="rp-x">×</span><input class="rp-i" name="csets" type="number" inputmode="numeric" min="0" placeholder="0" value="${esc(csets)}" aria-label="세트"><span>세트</span><b class="ch-total">${chTotal() ? `= ${chTotal()}${w}` : ''}</b></div>`;
+    if (cm === 'sets') return `${chips}<div class="rp-in ch-sets"><input class="rp-i" name="cper" type="number" inputmode="numeric" min="0" placeholder="0" value="${esc(cper)}" aria-label="한 세트 ${w}"><span>${w}</span><span class="rp-x">×</span><input class="rp-i" name="csets" type="number" inputmode="numeric" min="0" placeholder="0" value="${esc(csets)}" aria-label="세트"><span>세트</span><b class="ch-total">${chTotal() ? `= ${fmtAmount(ch.unit === 'sec' ? 'sec' : 'reps', chTotal())}` : ''}</b></div>`;
+    if (ch.unit === 'sec') return `${chips}<div style="margin-top:10px">${clockHtml()}</div>`;   // 시간은 분·초로(초로만 받으니 30분을 30이라 적으면 30초만 더해졌다)
     return `${chips}<label class="field" style="margin:10px 0 0"><span>몇 ${w} 했어요?</span>
       <input class="input" name="amount" type="number" inputmode="decimal" min="0" placeholder="0" value="${esc(amount)}"></label>
-      <div class="quick">${(ch.unit === 'km' ? [1, 3, 5] : ch.unit === 'sec' ? [30, 60, 120] : [10, 30, 50, 100]).map(n => `<button data-add="${n}">+${n}</button>`).join('')}</div>`;
+      <div class="quick">${(ch.unit === 'km' ? [1, 3, 5] : [10, 30, 50, 100]).map(n => `<button data-add="${n}">+${n}</button>`).join('')}</div>`;
   };
   const paintAmount = () => { const box = body.querySelector('.rec-amt-box'); if (box) box.innerHTML = amountHtml(); };
   const body = document.createElement('div');
@@ -362,7 +364,7 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
     if (t.name === 'cper' || t.name === 'csets') {   // 세트 × 횟수 = 합계를 바로 보여 준다
       keep();
       const x = all.find(a => a.part.id === curPart), b = body.querySelector('.ch-total');
-      if (b && x) b.textContent = chTotal() ? `= ${chTotal()}${chWord(x.ch.unit)}` : '';
+      if (b && x) b.textContent = chTotal() ? `= ${fmtAmount(x.ch.unit === 'sec' ? 'sec' : 'reps', chTotal())}` : '';
     }
   });
   on(body, '[data-sm]', 'click', (e, b) => {   // 횟수만 ↔ 세트 × 횟수 (고른 방식은 다음에도 기억)
@@ -381,7 +383,7 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
     v.mins = String(Math.floor(total / 60)); v.secs = String(total % 60 || ''); paintAmount();
   });
   on(body, '[data-unit]', 'click', (e, b) => { keep(); const before = curUnit(); unit = b.dataset.unit; if (before !== 'sec' && unit !== 'sec' && before !== unit) amount = ''; paintAmount(); });
-  on(body, '[data-part]', 'click', (e, b) => { keep(); curPart = b.dataset.part; amount = cper = csets = ''; paint(); });
+  on(body, '[data-part]', 'click', (e, b) => { keep(); curPart = b.dataset.part; amount = mins = secs = cper = csets = ''; paint(); });
   on(body, '[data-level]', 'click', (e, b) => { keep(); level = Number(b.dataset.level); paint(); });
   on(body, '[data-add]', 'click', (e, b) => { const i = body.querySelector('[name=amount]'); i.value = Math.round(((Number(i.value) || 0) + Number(b.dataset.add)) * 10) / 10; if (kind === 'run') { keep(); refreshLinked(); } spring(i, {}, { transform: t => `scale(${1.04 - 0.04 * t})` }); });
   on(body, '[data-rm]', 'click', (e, b) => { e.stopPropagation(); keep(); const [p] = photos.splice(Number(b.dataset.rm), 1); if (!p.existing) URL.revokeObjectURL(p.url); paint(); savePhotos(); });
@@ -426,7 +428,7 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
         const x = editEntry ? ex : all.find(a => a.part.id === curPart);
         const bySets = x.ch.mode !== 'daily' && x.ch.unit !== 'km' && cmode === 'sets';
         if (bySets && !(chTotal() > 0)) { busy(btn, false); shake(body.querySelector('.ch-sets') || btn); toast(`한 세트에 몇 ${chWord(x.ch.unit)}, 몇 세트 했는지 적어 주세요`); return; }
-        const n = x.ch.mode === 'daily' ? dailyAmount(x.ch) : bySets ? chTotal() : Number(amount);
+        const n = x.ch.mode === 'daily' ? dailyAmount(x.ch) : bySets ? chTotal() : x.ch.unit === 'sec' ? clockNow() : Number(amount);
         if (editEntry) {
           await api.entries.update(editEntry.id, { amount: n, memo });
           finished = true; editDrafts.delete(editKey); drawCheck(btn, '고쳤어요'); changed();
