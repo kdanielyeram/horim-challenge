@@ -186,6 +186,7 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
   // 고른 종목으로 진행 중인 챌린지가 있으면, 저장하면 얼마나 반영되는지 적는 대로 보여 준다
   const linkLine = r => {
     const t = `<b>${esc(r.title)}</b>`, u = r.unit === 'kg' ? 'reps' : r.unit;
+    if (r.state === 'before') return `${t} ${esc(labelOf(r.start))}부터 시작이라 ${esc(labelOf(curDate))} 기록은 더해지지 않아요`;
     return { add: `${t} +${fmtAmount(r.unit, r.amount)} 반영`, complete: `${t} 오늘 목표 달성!`, short: `${t} 하루 목표까지 ${fmtAmount(u, r.left)} 남아요`,
       already: `${t} 이 날은 이미 완료했어요`, mismatch: `${t} 세는 방식이나 무게가 달라 더해지지 않아요`, empty: `${t} 숫자를 적으면 얼마나 더해지는지 보여요` }[r.state];
   };
@@ -198,10 +199,10 @@ export async function openRecord({ partId = null, date = null, editPost = null, 
   };
   const linkedHtml = () => {
     const lp = linkParts();
-    const ls = all.filter(x => isActiveOn(x.part, x.ch, curDate) && lp.some(p => sameExercise(x.ch.exercise, p)));
+    const ls = all.filter(x => x.part.status === 'active' && x.part.startDate && curDate <= lastDay(x.part, x.ch) && lp.some(p => sameExercise(x.ch.exercise, p)));
     if (!ls.length) return '<div class="rec-linked-box"></div>';
-    const rows = linkPreview(ls.map(x => ({ ch: x.ch, entries: x.entries })), lp, { date: curDate, prior: priorFor(curDate), skipPostId: editPost?.id });
-    return `<div class="rec-linked-box"><div class="rec-linked" aria-live="polite">🔥 저장하면 챌린지에도 반영돼요${rows.map(r => `<p class="rl rl-${r.state}">${linkLine(r)}</p>`).join('')}</div></div>`;
+    const rows = linkPreview(ls.map(x => ({ ch: x.ch, entries: x.entries, start: x.part.startDate })), lp, { date: curDate, prior: priorFor(curDate), skipPostId: editPost?.id });
+    return `<div class="rec-linked-box"><div class="rec-linked" aria-live="polite">${rows.every(r => ['before', 'mismatch'].includes(r.state)) ? 'ℹ️ 이 기록은 챌린지에 더해지지 않아요' : '🔥 저장하면 챌린지에도 반영돼요'}${rows.map(r => `<p class="rl rl-${r.state}">${linkLine(r)}</p>`).join('')}</div></div>`;
   };
   const refreshLinked = () => { const b = body.querySelector('.rec-linked-box'); if (b) b.outerHTML = linkedHtml(); };
   const partsOf = () => picked.map(name => {

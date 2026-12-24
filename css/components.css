@@ -551,7 +551,7 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 .rec-linked .rl::before { content: '· '; color: var(--text-3); }
 .rec-linked .rl-complete, .rec-linked .rl-add { color: var(--crimson, #b3202a); font-weight: 700; }
 .rec-linked .rl-complete b, .rec-linked .rl-add b { color: var(--text); }
-.rec-linked .rl-mismatch, .rec-linked .rl-empty, .rec-linked .rl-already { color: var(--text-2); }
+.rec-linked .rl-before, .rec-linked .rl-mismatch, .rec-linked .rl-empty, .rec-linked .rl-already { color: var(--text-2); }
 .rec-last { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; margin-bottom: 10px; padding: 10px 14px; border: 0; border-radius: 12px;
   background: color-mix(in srgb, var(--accent) 10%, var(--surface)); color: var(--text); text-align: left; font-weight: 800; font-size: 14px; }
 .rec-last small { color: var(--text-2); font-weight: 600; font-size: 12px; }

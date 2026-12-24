@@ -51,3 +51,11 @@ test('preview: a different way of counting or a lighter weight is called out ins
   assert.equal(linkPreview([{ ch: kg, entries: [] }], [{ name: '바벨 스쿼트', unit: 'kg', amount: '5', sets: '2', weight: '70' }], { date: 'd' })[0].state, 'mismatch');
   assert.equal(linkPreview([{ ch: kg, entries: [] }], [{ name: '바벨 스쿼트', unit: 'kg', amount: '5', sets: '2', weight: '80' }], { date: 'd' })[0].state, 'complete');
 });
+
+test('a record dated before my challenge started says so instead of silently not counting', () => {
+  const x = { ch: { exercise: '트레드밀', unit: 'km', mode: 'total', target: 30, days: 7 }, entries: [], start: '2026-12-24' };
+  const row = [{ name: '트레드밀', unit: 'km', amount: 8 }];
+  const [r] = linkPreview([x], row, { date: '2026-12-23' });
+  assert.deepEqual([r.state, r.start], ['before', '2026-12-24']);
+  assert.equal(linkPreview([x], row, { date: '2026-12-24' })[0].state, 'add');
+});
