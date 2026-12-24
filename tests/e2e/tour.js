@@ -64,6 +64,10 @@ window.__tour = async function tour({ coach = true } = {}) {
   await visit('settings', ['내 정보 고치기', '프로필 사진 바꾸기']);
   await visit('settings', ['PIN 바꾸기']);
   await visit('settings', ['알림 설정']);
+  await visit('settings', ['러닝 목표']);
+  await visit('settings', ['내 프로필']);
+  await visit('settings', ['내 프로필', '월간']);
+  await visit('settings', ['내 프로필', '러닝 목표 정하기']);
   await visit('home', ['알림', '설정']);
   if (coach) await visit('settings', ['회원 · 공지']);
   await visit('settings', ['피드백 보내기']);

@@ -3,6 +3,7 @@ import { DEFAULT_DOJANG } from '../core/dojang.js';
 import { todayKST, startDateFor, canRecordOn, isLate, addDays, weekRange } from '../core/dates.js';
 import { SCHEMA_VERSION } from '../version.js';
 import { rememberFaces } from '../core/faces.js';
+import { cleanGoals } from '../core/running.js';
 
 async function dataUrl(blob) {
   const bytes = new Uint8Array(await blob.arrayBuffer());
@@ -41,8 +42,12 @@ function runDistance(db, memberId, today) {
     if (c && run({ name: c.exercise, unit: c.unit })) rows.push([e.date, Number(e.amount)]);
   }
   const from = d => Math.round(rows.filter(([day]) => day >= d).reduce((t, [, v]) => t + v, 0) * 10) / 10;
-  return { week: from(weekRange(today).from), month: from(`${today.slice(0, 7)}-01`), total: from('') };
+  const days = {};
+  for (const [d, v] of rows) days[d] = Math.round(((days[d] || 0) + v) * 10) / 10;
+  return { week: from(weekRange(today).from), month: from(`${today.slice(0, 7)}-01`), total: from(''), days };
 }
+
+const runOf = (db, me, memberId, today) => ({ ...runDistance(db, memberId, today), ...(me.id === memberId ? { goals: { weekOn: false, week: null, monthOn: false, month: null, ...me.runGoals } } : {}) });
 
 export function createLocal({ storage = globalThis.localStorage, now = () => new Date() } = {}) {
   const load = () => { try { return { ...fresh(), ...JSON.parse(storage.getItem(DB_KEY)) }; } catch { return fresh(); } };
@@ -696,6 +701,8 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
 
     // 다른 사람 프로필: 응원하기(한 사람에게 하루 한 번) · 한 줄 남기기(100자 + 사진 한 장)
     profiles: {
+      async run(memberId) { const db = load(); return runOf(db, needApproved(db), memberId, todayKST(now())); },
+      async setRunGoals(g) { const db = load(); const me = needApproved(db); me.runGoals = cleanGoals(g); save(db); return me.runGoals; },
       async get(memberId) {
         const db = load();
         const me = needApproved(db);
@@ -706,7 +713,7 @@ export function createLocal({ storage = globalThis.localStorage, now = () => new
         const guest = (db.guestbook || []).map((g, i) => ({ g, i })).filter(({ g }) => g.ownerId === memberId)
           .sort((a, b) => (a.g.createdAt < b.g.createdAt ? 1 : a.g.createdAt > b.g.createdAt ? -1 : b.i - a.i)).slice(0, 50)
           .map(({ g }) => guestView(db, g, me)).filter(x => x.author);
-        return { member: pub(m), cheers: { total: cs.length, mine: cs.some(c => c.fromId === me.id && c.day === today) }, guest, run: runDistance(db, memberId, today) };
+        return { member: pub(m), cheers: { total: cs.length, mine: cs.some(c => c.fromId === me.id && c.day === today) }, guest, run: runOf(db, me, memberId, today) };
       },
       async cheer(memberId) {
         const db = load();

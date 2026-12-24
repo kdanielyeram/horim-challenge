@@ -7,10 +7,11 @@ import { esc, on, avatar, header, emptyState, profileLink } from '../ui/dom.js';
 import { prepare, readable } from '../ui/image.js';
 import { cropImage } from '../ui/cropper.js';
 import { todayKST, addDays, weekRange, relTime, daysBetween } from '../core/dates.js';
-import { goalText, workoutKind, workoutSummary, fmtAmount } from '../core/catalog.js';
+import { goalText, workoutKind, workoutSummary } from '../core/catalog.js';
 import { streakOf, activeDatesByMember, seedFor } from '../core/scoring.js';
 import { state } from '../state.js';
 import { bus, catIcon, progressHTML, lastDay, isActiveOn } from './shared.js';
+import { mountRunCard } from './running.js';
 import { openViewer } from './community.js';
 import { draft } from '../ui/draft.js';
 
@@ -142,6 +143,7 @@ export function registerProfile() {
       const onResumeWrite = e => { if (e.detail !== id) return; if (!prof) { write = true; return; } if (!prof.pending) openWrite(prof.member, refresh); };
       addEventListener('horim:guest-write', onResumeWrite);
       let cheering = false;
+      const runUi = {};   // 러닝 보기(주간·월간·연간, 보고 있는 기간)는 다시 그려도 그대로
 
       const paint = (r, mine, posts) => {
         const m = prof.member;
@@ -174,9 +176,7 @@ export function registerProfile() {
             <div><span>이번 주 완료</span><b><i data-n="${weekDays}">0</i>일</b></div>
             <div><span>받은 응원</span><b class="pf-total"><i data-n="${prof.cheers.total}">0</i>번</b></div>
           </div></section>
-          ${prof.run ? `<section class="card ms-card pf-run" aria-label="러닝 거리" style="margin-top:10px"><p class="small" style="padding-top:12px"><b>🏃 러닝 거리</b> <span class="tiny faint">러닝 · 트레드밀 · 걷기 모두 합쳐요</span></p><div class="ms-stats">
-            ${[['이번 주', 'week'], ['이번 달', 'month'], ['전체', 'total']].map(([l, k]) => `<div><span>${l}</span><b>${fmtAmount('km', prof.run[k])}</b></div>`).join('')}
-          </div></section>` : ''}
+          <section class="card rn-card pf-run" aria-label="러닝 거리"></section>
 
           <div class="section-title"><h2>진행 중인 챌린지 <span class="accent-num">${running.length}</span></h2></div>
           <div class="stack" style="gap:10px">${running.length ? running.map(x => {
@@ -194,6 +194,7 @@ export function registerProfile() {
 
           <div class="section-title"><h2>최근 기록</h2></div>
           <div class="card flat" style="padding:4px 14px">${posts.length ? posts.map(workLine).join('') : '<p class="small muted" style="padding:10px 0">아직 기록이 없어요</p>'}</div>`;
+        mountRunCard(root.querySelector('.pf-run'), prof.run, { self, ui: runUi });
         root.querySelectorAll('[data-n]').forEach(i => countUp(i, 0, Number(i.dataset.n), 600));
         stagger(root.children, { step: 18 });
       };

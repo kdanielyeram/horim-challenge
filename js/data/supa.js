@@ -29,6 +29,7 @@ const chal = r => r && ({
   days: r.days, endDate: r.end_date, createdAt: r.created_at,
 });
 const part = r => r && ({ id: r.id, challengeId: r.challenge_id, memberId: r.member_id, status: r.status, startDate: r.start_date, invitedBy: r.invited_by });
+const runView1 = r => ({ week: Number(r.week), month: Number(r.month), total: Number(r.total), days: r.days || null, goals: r.goals || null });
 const entry = r => r && ({ id: r.id, participationId: r.participation_id, memberId: r.member_id, date: r.date, amount: Number(r.amount), memo: r.memo, late: r.late, createdAt: r.created_at, postId: r.post_id || null });
 
 export async function createSupa({ url, key, client, now = Date.now, dojang = sharedDojang() } = {}) {
@@ -426,10 +427,12 @@ export async function createSupa({ url, key, client, now = Date.now, dojang = sh
 
     // 다른 사람 프로필: 응원하기(하루 한 번) · 한 줄 남기기(글 + 사진 한 장)
     profiles: {
+      run: memberId => call('run_distance', { p_member: memberId }).then(runView1),
+      setRunGoals: g => call('set_run_goals', { p_week_on: g.weekOn, p_week: g.week, p_month_on: g.monthOn, p_month: g.month }),
       async get(memberId) {
         const [members, me, run, cheers, guest] = await Promise.all([
           memberMap(), api.auth.me(),
-          call('run_distance', { p_member: memberId }).catch(() => null),   // 서버 업데이트 전이거나 못 받으면 거리 칸만 감춘다
+          api.profiles.run(memberId).catch(() => null),   // 서버 업데이트 전이거나 못 받으면 거리 칸만 감춘다
           orOld(allRows(() => sb.from('profile_cheers').select('from_id, day').eq('member_id', memberId))),
           orOld(rows(sb.from('guestbook').select('*').eq('owner_id', memberId).order('created_at', { ascending: false }).limit(50))),
         ]);
@@ -442,7 +445,7 @@ export async function createSupa({ url, key, client, now = Date.now, dojang = sh
           member,
           cheers: { total: cheers.length, mine: cheers.some(c => c.from_id === me.id && c.day === today) },
           guest: guest.map(g => guestView(g, members, urls, me)).filter(g => g.author),
-          run: run && { week: Number(run.week), month: Number(run.month), total: Number(run.total) },
+          run,
         };
       },
       cheer: memberId => call('cheer_member', { target: memberId }).then(r => ({ total: Number(r.total), already: !!r.already })),

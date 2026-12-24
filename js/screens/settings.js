@@ -13,6 +13,7 @@ import { enterApp } from './onboarding.js';
 import { joinLink } from '../core/dojang.js';
 import { cropImage } from '../ui/cropper.js';
 import { prepare, readable } from '../ui/image.js';
+import { openRunGoals } from './running.js';
 import { openFeedback, openFeedbackInbox, INSTAGRAM } from './feedback.js';
 
 // 앱 점검: 뒤로 가기 문제를 원격으로 찾기 위한 화면(캡처해서 보내 주면 된다)
@@ -60,8 +61,10 @@ export function registerSettings() {
           ${isCoach() ? '<div class="section-title"><h2>사범 관리</h2></div><div class="card flat" style="padding:0 14px"><button class="menu-item" data-go="admin">🛡 회원 · 공지 · 오늘 현황</button><button class="menu-item" data-act="inbox">📥 받은 피드백</button></div>' : ''}
           <div class="section-title"><h2>내 계정</h2></div>
           <div class="card flat" style="padding:0 14px">
+            <button class="menu-item" data-act="my-profile">🏃 내 프로필 · 러닝 거리</button>
             <button class="menu-item" data-go="settings-profile">내 정보 고치기</button>
             <button class="menu-item" data-go="settings-pin">PIN 바꾸기</button>
+            <button class="menu-item" data-act="run-goal">🎯 러닝 목표</button>
             <button class="menu-item" data-go="notif-settings">🔔 알림 설정</button></div>
           <div class="section-title"><h2>화면</h2></div>
           <div class="seg" data-seg="theme"><span class="seg-pill"></span><button data-v="system" class="${theme === 'system' ? 'on' : ''}">기기 설정</button><button data-v="light" class="${theme === 'light' ? 'on' : ''}">밝게</button><button data-v="dark" class="${theme === 'dark' ? 'on' : ''}">어둡게</button></div>
@@ -86,6 +89,8 @@ export function registerSettings() {
       on(el, '[data-act]', 'click', async (e, b) => {
         const a = b.dataset.act;
         if (a === 'privacy') privacySheet();
+        if (a === 'my-profile') router.go('profile', { id: state.me.id });
+        if (a === 'run-goal') { try { openRunGoals((await api.profiles.run(state.me.id)).goals || {}); } catch (er) { toast(er.message); } }
         if (a === 'feedback') openFeedback();
         if (a === 'inbox') openFeedbackInbox();
         if (a === 'check') checkSheet();

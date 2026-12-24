@@ -557,3 +557,26 @@ textarea.input { height: auto; min-height: 96px; padding: 12px 14px; resize: non
 .rec-last small { color: var(--text-2); font-weight: 600; font-size: 12px; }
 .rec-last-done { margin: 0 0 10px; padding: 8px 12px; border-radius: 12px; background: var(--surface-2); color: var(--text-2); font-size: 13px; }
 .work-counted { margin: 6px 0 0; font-size: 12px; font-weight: 700; color: var(--accent); }
+/* 러닝 거리: 주간 · 월간 · 연간 막대 */
+.rn-card { margin-top: 10px; padding: 14px 16px 16px; }
+.rn-head { margin-bottom: 10px; }
+.rn-nav { display: flex; align-items: center; justify-content: center; gap: 6px; margin-top: 8px; }
+.rn-nav b { min-width: 118px; text-align: center; font-size: 14px; }
+.rn-nav .icon-btn { font-size: 22px; }
+.rn-nav .icon-btn:disabled { opacity: .25; }
+.rn-total { text-align: center; font-size: 30px; font-weight: 900; letter-spacing: -.02em; line-height: 1.2; }
+.rn-info { text-align: center; min-height: 20px; }
+.rn-plot { display: flex; margin-top: 10px; touch-action: pan-y; }
+.rn-col { flex: 1 1 0; min-width: 0; text-align: center; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.rn-track { height: 96px; display: flex; align-items: flex-end; justify-content: center; border-bottom: 1px solid var(--line); }
+.rn-track i { display: block; width: calc(100% - 2px); max-width: 22px; border-radius: 4px 4px 0 0; background: var(--accent); }
+.rn-col span { display: block; height: 16px; margin-top: 4px; font-size: 11px; line-height: 16px; color: var(--text-2); white-space: nowrap; }
+.rn-month .rn-col span { overflow: visible; }
+.rn-col.now span { color: var(--text); font-weight: 800; }
+.rn-col.sel .rn-track { background: var(--surface-2); }
+.rn-goals { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.rn-goal { margin-bottom: 12px; }
+.rn-goal .progress { margin: 6px 0 4px; }
+.rg-row { padding: 14px 0; border-bottom: 1px solid var(--line); }
+.rg-in { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.rg-in .input { flex: 1; }

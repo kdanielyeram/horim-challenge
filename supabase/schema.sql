@@ -1250,23 +1250,40 @@ begin
     from reports r join posts p on p.id = r.post_id where p.dojang_id = dj and not p.hidden), '[]'::jsonb);
 end $$;
 
--- ── 프로필: 러닝 거리(km). 러닝 계열은 이름이 달라도 모두 합친다.
+-- ── 프로필: 러닝 거리(km). 러닝 계열은 이름이 달라도 모두 합친다. days 는 하루씩 합친 값(앱이 주간·월간·연간으로 나눠 본다).
 -- 일반 기록은 글에서, 챌린지에 직접 적은 기록은 entries 에서 센다(일반 기록에서 함께 더해진 몫은 post_id 가 있으니 빼서 한 번만 센다).
+alter table members add column if not exists run_goals jsonb;   -- 러닝 목표(본인만 본다: 읽기 권한을 주지 않는다)
+create or replace function _run_goals(g jsonb) returns jsonb language sql immutable as
+$$ select '{"weekOn": false, "week": null, "monthOn": false, "month": null}'::jsonb || coalesce(g, '{}') $$;
 create or replace function run_distance(p_member uuid) returns jsonb language plpgsql stable security definer set search_path = public, extensions as $$
 declare m members := _approved(); today date := kst_today(); r jsonb;
 begin
   if not exists (select 1 from members where id = p_member and dojang_id = m.dojang_id and status = 'approved') then raise exception '회원을 찾을 수 없어요'; end if;
-  select jsonb_build_object('week', round(coalesce(sum(v) filter (where d >= date_trunc('week', today::timestamp)::date), 0), 1),
-    'month', round(coalesce(sum(v) filter (where d >= date_trunc('month', today::timestamp)::date), 0), 1), 'total', round(coalesce(sum(v), 0), 1)) into r
-  from (
+  with raw as (
     select coalesce(p.work_date, (p.created_at at time zone 'Asia/Seoul')::date) as d, (x->>'amount')::numeric as v
       from posts p cross join lateral jsonb_array_elements(coalesce(_work_parts(p.workout), '[]')) x
       where p.member_id = p_member and p.workout->>'kind' <> 'challenge' and x->>'unit' = 'km' and _same_exercise('러닝', x)
     union all
     select e.date, e.amount from entries e join participations q on q.id = e.participation_id join challenges c on c.id = q.challenge_id
       where e.member_id = p_member and e.post_id is null and c.unit = 'km' and _is_run(c.exercise)
-  ) t;
+  ), t as (select d, sum(v) as v from raw group by d)
+  select jsonb_build_object('week', round(coalesce(sum(v) filter (where d >= date_trunc('week', today::timestamp)::date), 0), 1),
+    'month', round(coalesce(sum(v) filter (where d >= date_trunc('month', today::timestamp)::date), 0), 1), 'total', round(coalesce(sum(v), 0), 1),
+    'days', coalesce(jsonb_object_agg(d::text, round(v, 1)) filter (where d is not null), '{}')) into r from t;
+  if p_member = m.id then r := r || jsonb_build_object('goals', _run_goals(m.run_goals)); end if;
   return r;
+end $$;
+-- 러닝 목표: 주간·월간을 따로 켜고 끈다. 꺼도 적어 둔 숫자는 남는다.
+create or replace function set_run_goals(p_week_on boolean, p_week numeric, p_month_on boolean, p_month numeric) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare m members := _approved(); g jsonb;
+begin
+  if coalesce(p_week_on, false) and (p_week is null or p_week < 1 or p_week > 500) then raise exception '주간 목표는 1~500km로 적어 주세요'; end if;
+  if coalesce(p_month_on, false) and (p_month is null or p_month < 1 or p_month > 2000) then raise exception '월간 목표는 1~2000km로 적어 주세요'; end if;
+  g := jsonb_build_object('weekOn', coalesce(p_week_on, false), 'week', case when p_week between 1 and 500 then round(p_week, 1) end,
+    'monthOn', coalesce(p_month_on, false), 'month', case when p_month between 1 and 2000 then round(p_month, 1) end);
+  update members set run_goals = g where id = m.id;
+  return _run_goals(g);
 end $$;
 
 -- ── 프로필: 응원하기 · 한 줄 남기기
@@ -1438,7 +1455,7 @@ begin
 end $$;
 
 -- 서버 설정 버전 (앱의 js/version.js SCHEMA_VERSION 과 같아야 한다). 낮으면 앱이 사범님께 이 파일을 다시 실행하라고 알려 준다.
-create or replace function schema_version() returns int language sql immutable as $$ select 31 $$;
+create or replace function schema_version() returns int language sql immutable as $$ select 32 $$;
 
 revoke all on all functions in schema public from public, anon;
 grant execute on all functions in schema public to authenticated;
